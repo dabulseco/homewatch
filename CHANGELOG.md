@@ -8,5 +8,6 @@ All notable changes to HomeWatch. Dates are in year-month-day form.
 - `identify`: gathers clues (names, broadcast names and model codes, signature ports, web page titles) and makes a best guess about each device, with a tip on how to confirm it.
 - `port_audit`: checks each device for 12 risky open ports, led by Android debugging on port 5555, and explains each finding in plain English.
 - `common`: shared safety rules (private addresses only, 1,024-address limit, permission question).
-- 20 self-checks that never touch a real network.
+- 20 self-checks that never touch a real network, run automatically on Mac, Windows and Linux.
+- Requires Python 3.10 or newer.
 - `docs/WHAT_HOMEWATCH_SENDS.md`: every network action HomeWatch takes.

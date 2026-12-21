@@ -24,7 +24,7 @@ Still to come: `router_check`, `report`, `dns_watch`, `defend`, scheduled checks
 
 ## What you need
 
-- **Python 3.9 or newer.** Check by opening Terminal (Mac) or Command Prompt (Windows) and typing `python3 --version` (on Windows, `python --version`).
+- **Python 3.10 or newer.** Check by opening Terminal (Mac) or Command Prompt (Windows) and typing `python3 --version` (on Windows, `python --version`).
 - **Nothing else.** HomeWatch uses only Python's built-in libraries.
 - **Optional:** to see device makers' names, install one extra package:
 
