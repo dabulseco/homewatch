@@ -1,0 +1,15 @@
+# Your network results. These describe YOUR home: never commit them.
+data/
+
+# Python's own temporary files
+__pycache__/
+*.pyc
+
+# Virtual environments
+.venv/
+venv/
+
+# Editors and operating systems
+.DS_Store
+.vscode/
+.idea/
