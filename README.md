@@ -1,18 +1,23 @@
 # HomeWatch
 
-A small, read-only toolkit for checking **your own** home network. It is the companion code for the book *Your Home Is a Network Now*.
+A small toolkit for checking **your own** home network. It is the companion code for the book *Your Home Is a Network Now*.
 
-HomeWatch looks and reports. It never logs in to devices, never guesses passwords, and never changes settings.
+HomeWatch looks and reports. It never logs in to devices, never guesses passwords, and never changes a setting on any device. (One tool, `defend`, can add a site to your own Pi-hole's block list, and only after you type YES.)
 
-## What is here so far
+## What is here
 
 | Tool | Book chapter | What it does | Runs on |
 | --- | --- | --- | --- |
-| `inventory` | Chapter 10, *Know What You Own* | Lists every device on your network, saves a "known good" baseline, and flags new devices | Laptop (later also the Raspberry Pi) |
-| `identify` | Chapter 10, *Know What You Own* | Gathers clues about what each device is (its broadcast name and model, signature ports, its web page title) and makes a best guess, with a tip on how to confirm it | Laptop |
-| `port_audit` | Chapter 11, *Find the Open Doors* | Checks each device for 12 risky open ports, led by Android debugging on port 5555, and explains each finding in plain English | Laptop (later also the Raspberry Pi) |
+| `inventory` | Chapter 10, *Know What You Own* | Lists every device on your network, saves a "known good" baseline, and flags new devices | Laptop or Raspberry Pi |
+| `identify` | Chapter 10, *Know What You Own* | Gathers clues about what each device is (its broadcast name and model, signature ports, its web page title) and makes a best guess, with a tip on how to confirm it | Laptop or Raspberry Pi |
+| `port_audit` | Chapter 11, *Find the Open Doors* | Checks each device for 12 risky open ports, led by Android debugging on port 5555, and explains each finding in plain English | Laptop or Raspberry Pi |
+| `dns_watch` | Chapter 12, *Watch the Conversations* | Reads your Pi-hole's diary of lookups and reports what each device asked about: new sites, night-time activity, clockwork check-ins, watch-list hits | Raspberry Pi with Pi-hole |
+| `watch` | Chapter 13, *Defend and Keep Defending* | Runs the checks on a schedule and alerts you only to what changed | Raspberry Pi (or laptop) |
+| `defend` | Chapter 13 | Turns the latest findings into a to-do list and walks you through it; every action needs a yes | Laptop or Raspberry Pi |
+| `dashboard` | Chapter 13 | Writes everything to one web page | Laptop or Raspberry Pi |
+| `explain` | Chapter 13 (optional) | Asks an AI model on your own computer (Ollama) to explain a report | Laptop |
 
-Still to come: `router_check`, `report`, `dns_watch`, `defend`, scheduled checks with alerts, `dashboard` and the optional `explain` AI helper.
+Still to come: `router_check` (a guided check of your router's own settings).
 
 ## Before you start: the one rule
 
@@ -64,6 +69,34 @@ python3 -m homewatch.port_audit --target 192.168.1.40   # check one device
 
 On Windows, type `python` instead of `python3`.
 
+## On the Raspberry Pi (Chapters 12 and 13)
+
+Once a Raspberry Pi runs Pi-hole on your network (Chapter 12 walks through it):
+
+```
+python3 -m homewatch.dns_watch            # what did each device ask about in the last 24 hours?
+python3 -m homewatch.watch --setup        # once: confirm permission for scheduled checks
+python3 -m homewatch.watch                # run every check now; alert on what changed
+python3 -m homewatch.watch --schedule     # show how to run it automatically every day
+python3 -m homewatch.watch --test-alert   # send yourself a test alert
+python3 -m homewatch.defend               # work through the to-do list
+python3 -m homewatch.dashboard --serve    # read everything in a browser (Ctrl+C to stop)
+```
+
+Three optional files in your `data` folder tune this. Samples are in [`examples/`](examples/):
+
+| File | What it is for |
+| --- | --- |
+| `quiet_devices.txt` | The gadgets that should be boring (TVs, cameras, boxes). `dns_watch` looks harder at them. |
+| `watchlist.txt` | Site names to flag HIGH if any device asks about them. |
+| `alert_settings.json` | Turns on short alerts to your phone. Off unless this file exists. |
+
+The optional AI helper runs on a laptop with [Ollama](https://ollama.com) installed, never on a remote service:
+
+```
+python3 -m homewatch.explain
+```
+
 ## Where results go
 
 Everything is saved in the `data` folder:
@@ -74,7 +107,13 @@ Everything is saved in the `data` folder:
 | `inventory_YYYYMMDD_HHMM.csv` | Each inventory run (opens in Excel or Sheets) |
 | `identify_YYYYMMDD_HHMM.md` | Each identify run: clues and best guesses |
 | `port_audit_YYYYMMDD_HHMM.md` | Each audit, readable in any text editor |
-| `port_audit_YYYYMMDD_HHMM.json` | The same audit, for later HomeWatch tools |
+| `port_audit_YYYYMMDD_HHMM.json` | The same audit, for the other HomeWatch tools |
+| `dns_watch_YYYYMMDD_HHMM.md` and `.json` | Each DNS watch report |
+| `dns_known_sites.json` | Which sites each device has asked about before |
+| `alerts.jsonl` | Every alert from scheduled checks, one per line |
+| `actions.json` | What you decided about each to-do item |
+| `dashboard.html` | The dashboard page |
+| `watch_settings.json`, `watch_state.json`, `watch.log` | Settings, last results and log for scheduled checks |
 
 ## Reading the port audit
 
@@ -88,8 +127,9 @@ Everything is saved in the `data` folder:
 
 You shouldn't have to take any security tool on trust. HomeWatch is built to be checked:
 
-- **Small and commented.** About 1,400 lines, roughly half of them plain-English explanation.
+- **Small and commented.** About 2,900 lines, roughly half of them plain-English explanation.
 - **No downloads.** It uses only Python's built-in libraries.
+- **Nothing leaves your home by default.** The only tool that can send anything outside is `watch`, and only if you turn on phone alerts yourself.
 - **Every network action is documented.** [`docs/WHAT_HOMEWATCH_SENDS.md`](docs/WHAT_HOMEWATCH_SENDS.md) lists everything HomeWatch sends and where, with commands to confirm it yourself.
 - **Checksums.** [`SHA256SUMS`](SHA256SUMS) lets you confirm your copy matches the published one (see [`SECURITY.md`](SECURITY.md)).
 - **Tested automatically** on Mac, Windows and Linux on every change.
@@ -120,9 +160,16 @@ homewatch/
 │   ├── common.py        safety rules and shared helpers
 │   ├── inventory.py     Chapter 10
 │   ├── identify.py      Chapter 10
-│   └── port_audit.py    Chapter 11
+│   ├── port_audit.py    Chapter 11
+│   ├── dns_watch.py     Chapter 12
+│   ├── watch.py         Chapter 13: scheduled checks and alerts
+│   ├── defend.py        Chapter 13: the to-do list
+│   ├── dashboard.py     Chapter 13: everything on one page
+│   └── explain.py       Chapter 13: optional local AI helper
+├── examples/            sample quiet_devices.txt, watchlist.txt, alert_settings.json
 ├── tests/
-│   └── test_homewatch.py
+│   ├── test_homewatch.py
+│   └── test_part3.py
 └── data/                created on first run; your results (never committed)
 ```
 

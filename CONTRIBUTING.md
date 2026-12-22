@@ -4,7 +4,7 @@ Thank you for helping. HomeWatch is companion code for the book *Your Home Is a 
 
 ## The house rules
 
-1. **Read-only.** HomeWatch looks and reports. It never logs in, guesses passwords, exploits anything or changes a setting on a device.
+1. **Read-only on devices.** HomeWatch looks and reports. It never logs in, guesses passwords, exploits anything or changes a setting on a device. The single exception is `defend.py`, which can add a site to the owner's own Pi-hole block list, using Pi-hole's own command, after a typed YES. Do not add others without discussion.
 2. **Your own network only.** Keep the safety rules in `homewatch/common.py`: private addresses only, a size limit, and the permission question.
 3. **Standard library only.** No required third-party packages. An optional package must be optional, and HomeWatch must work without it.
 4. **Plain English.** Every function gets a comment explaining what it does and why, for a reader who has never programmed. Messages printed on screen should make sense to a non-specialist.

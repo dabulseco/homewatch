@@ -7,8 +7,9 @@ You should never have to take a security tool's word for what it does. This page
 ## The short version
 
 - HomeWatch only talks to **private home-network addresses** (10.x.x.x, 172.16–31.x.x, 192.168.x.x). The safety rules are in `homewatch/common.py`.
-- It never sends passwords, never logs in, never uploads anything, and never contacts the author or any outside service.
-- It changes nothing on any device. It only asks questions and reads answers.
+- It never sends passwords, never logs in, and never contacts the author.
+- **Nothing leaves your home unless you turn on phone alerts yourself** (see `watch.py` below). That is the only place HomeWatch can send anything to the internet, and it is off by default.
+- It changes nothing on any device. It only asks questions and reads answers. The one change it can make is to your own Pi-hole's block list (`defend.py`), after you type YES.
 - Everything it learns is saved only in the `data` folder on your own computer.
 
 ## Every network action, tool by tool
@@ -24,10 +25,23 @@ You should never have to take a security tool's word for what it does. This page
 | `identify.py`, `knock` | The opening of a TCP connection, closed at once. **No data is sent** | Each device you own, on the ports in `SIGNATURE_PORTS` | Recognises device types by the ports they open |
 | `identify.py`, `read_web_title` | An ordinary web request for the front page (`GET /`), reading at most 64 KB | Each device you own, on ports 80, 443 and 8080 | Reads the page title, which usually names brand and model |
 
-### Two honest notes
+### The Part III tools (Chapters 12 and 13)
+
+| Tool and function | What it sends | Sent to | Why |
+| --- | --- | --- | --- |
+| `dns_watch.py`, `open_read_only` | **Nothing over the network.** Opens Pi-hole's database file on the same computer, read-only (`sqlite3.connect` with `mode=ro`) | — | Reads the diary of DNS lookups |
+| `watch.py`, `find_new_devices`, `find_newly_open_doors`, `find_dns_flags` | Exactly what `inventory`, `port_audit` and `dns_watch` send (rows above). Nothing new | Your own devices | Runs the same checks on a schedule |
+| `watch.py`, `send_push` | **Only if you created `data/alert_settings.json`:** one short message. By default it holds counts only ("2 new alert(s), 1 high"), with no addresses or names | The address you typed into that file (for example a topic at ntfy.sh). Must be `https://`, or a private address in your home | Alerts on your phone |
+| `defend.py`, `recheck_door` | The opening of a TCP connection, closed at once (it calls `port_audit.check_door`) | The one device and port you say you fixed | Proves the fix worked |
+| `defend.py`, `block_site` | **Nothing over the network.** After you type YES, runs Pi-hole's own command `pihole deny <site>` on the same computer | — | Blocks a site on your own Pi-hole |
+| `dashboard.py`, `serve` | **Sends nothing by itself; it listens.** Only with `--serve`, it answers browsers on port 8484 with the dashboard page, until you press Ctrl+C | Devices with private home addresses that ask for it | Lets you read the dashboard from another device |
+| `explain.py`, `ask_helper_program` | The text of the report you chose, plus instructions | An AI model on **the same computer** (`http://127.0.0.1:11434`, Ollama). Any other address is refused, and proxies are ignored | Optional plain-English explanation |
+
+### Three honest notes
 
 1. **The name lookup** in `inventory.py` goes to whichever name server your computer uses. That is normally your router. If you have set your computer to use an outside service (for example 1.1.1.1 or 8.8.8.8), these lookups, which contain only your private device addresses, go there instead.
 2. **The optional package `mac-vendor-lookup`**, if you choose to install it, is third-party code, not part of HomeWatch. It may download a list of manufacturer codes from the internet. HomeWatch works without it.
+3. **Phone alerts use a third party.** If you turn them on, your short alert message passes through whichever service you chose (for example ntfy.sh). Anyone who knows or guesses your topic name can read those messages, which is why the default message contains no details, and why the topic name should be long and random. Pi-hole, Ollama and any alert service are separate programs with their own behaviour; this page describes only HomeWatch.
 
 ## How to check this yourself
 
@@ -40,7 +54,7 @@ You should never have to take a security tool's word for what it does. This page
 - **Find every network call.** This search lists every line that sends anything:
 
   ```
-  grep -n "sendto\|connect\|create_connection\|urlopen\|gethostbyaddr\|subprocess.run" homewatch/*.py
+  grep -n "sendto\|connect\|create_connection\|urlopen\|\.open(\|HTTPServer\|gethostbyaddr\|subprocess.run" homewatch/*.py
   ```
 
   It should match the table above, row for row. If it doesn't, please report it (see `SECURITY.md`).

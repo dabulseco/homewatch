@@ -1,0 +1,306 @@
+"""
+watch.py - "Keep watching" (Chapter 13): scheduled checks and alerts.
+
+WHAT IT DOES
+------------
+Runs the three HomeWatch checks one after another, without asking
+questions, and tells you only about what CHANGED:
+
+    1. Inventory   - is there a device that is not in your baseline?
+    2. Port audit  - has a risky door opened that was shut last time?
+    3. DNS watch   - did a device do something flagged HIGH or MEDIUM?
+                     (Only on a Raspberry Pi running Pi-hole.)
+
+Anything new becomes an ALERT. Alerts are always written to a file in
+your data folder. If you choose, a short alert can also be pushed to
+your phone.
+
+HOW TO USE IT (from the HomeWatch folder)
+-----------------------------------------
+    python3 -m homewatch.watch --setup        # once: confirm permission, save your network
+    python3 -m homewatch.watch                # run the checks now
+    python3 -m homewatch.watch --test-alert   # send yourself a test alert
+    python3 -m homewatch.watch --schedule     # show the line that makes the Pi run this every day
+
+WHY --setup COMES FIRST
+-----------------------
+Every HomeWatch scan asks you to confirm that you own the network.
+A scheduled run has nobody to ask, so you confirm ONCE during setup.
+HomeWatch saves that answer, with the date, next to your network's
+address. Without it, watch refuses to run.
+
+ALERTS TO YOUR PHONE (optional, off unless you turn it on)
+----------------------------------------------------------
+To get alerts on your phone, create the file data/alert_settings.json:
+
+    {
+      "push_address": "https://ntfy.sh/a-long-random-name-only-you-know",
+      "include_details": false
+    }
+
+HomeWatch then sends each alert as a short message to that address.
+This is the ONE place where HomeWatch sends anything outside your home,
+so it is strict about it:
+    - it is off unless that file exists;
+    - the address must be encrypted (https), unless it is a server
+      inside your own home;
+    - by default the message holds only counts ("1 new device"), never
+      addresses or names. Set "include_details" to true to change that.
+
+IT IS READ-ONLY on your devices: the checks are the same ones you have
+already run by hand in Chapters 10 to 12.
+"""
+
+import argparse
+import json
+import sys
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from typing import Dict, List
+
+from homewatch import common, dns_watch, inventory, port_audit
+
+
+SETTINGS_FILE = "watch_settings.json"      # Your network and your permission.
+STATE_FILE = "watch_state.json"            # What the last run found, for comparison.
+ALERTS_FILE = "alerts.jsonl"               # Every alert, one per line.
+ALERT_SETTINGS_FILE = "alert_settings.json"  # Optional: where to push alerts.
+
+
+# ---------------------------------------------------------------------------
+# Alerts
+# ---------------------------------------------------------------------------
+
+def record_alert(level: str, title: str, detail: str) -> dict:
+    """Write one alert to the alerts file and return it."""
+    alert = {"when": datetime.now().isoformat(timespec="minutes"),
+             "level": level, "title": title, "detail": detail}
+    path = common.ensure_data_folder() / ALERTS_FILE
+    with open(path, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(alert) + "\n")
+    return alert
+
+
+def load_alerts(limit: int = 50) -> List[dict]:
+    """Read the most recent alerts (newest first). Used by the dashboard."""
+    path = common.DATA_FOLDER / ALERTS_FILE
+    if not path.exists():
+        return []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    return [json.loads(line) for line in reversed(lines[-limit:]) if line.strip()]
+
+
+def check_push_address(address: str) -> str:
+    """
+    Check that the address for phone alerts is acceptable, and return it.
+
+    Rule: it must start with https:// (encrypted). The only exception is
+    a server inside your own home (a private address), where http:// is allowed.
+    Raises ValueError with a plain-English reason otherwise.
+    """
+    parts = urllib.parse.urlsplit(address)
+    if parts.scheme == "https" and parts.hostname:
+        return address
+    if parts.scheme == "http" and parts.hostname and common.is_private_home_address(parts.hostname):
+        return address
+    raise ValueError(
+        f"'{address}' is not an acceptable alert address. It must start with https:// "
+        "(or http:// followed by a private address inside your home)."
+    )
+
+
+def load_alert_settings() -> dict:
+    """Read the optional phone-alert settings. An empty answer means 'phone alerts are off'."""
+    path = common.DATA_FOLDER / ALERT_SETTINGS_FILE
+    if not path.exists():
+        return {}
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def build_push_message(alerts: List[dict], include_details: bool) -> str:
+    """
+    Write the short message that goes to your phone.
+
+    By default it holds only counts, so nothing about your home network
+    (no addresses, no device names) leaves the house.
+    """
+    high = sum(1 for alert in alerts if alert["level"] == "HIGH")
+    message = f"{len(alerts)} new alert(s), {high} high. Open your HomeWatch dashboard for details."
+    if include_details:
+        message += "\n" + "\n".join(f"[{a['level']}] {a['title']}: {a['detail']}" for a in alerts[:10])
+    return message
+
+
+def send_push(alerts: List[dict]) -> bool:
+    """
+    Push a short message to your phone, IF you have set that up.
+    Returns True if a message was sent.
+    """
+    settings = load_alert_settings()
+    if not settings.get("push_address"):
+        return False
+    try:
+        address = check_push_address(settings["push_address"])
+        message = build_push_message(alerts, bool(settings.get("include_details")))
+        request = urllib.request.Request(address, data=message.encode("utf-8"), method="POST",
+                                         headers={"Title": "HomeWatch"})
+        with urllib.request.urlopen(request, timeout=10):
+            pass
+        return True
+    except (ValueError, OSError) as problem:
+        # A failed phone alert must never stop the checks. Say so and carry on.
+        print(f"Could not send the phone alert: {problem}")
+        return False
+
+
+# ---------------------------------------------------------------------------
+# Setup and saved state
+# ---------------------------------------------------------------------------
+
+def load_json(file_name: str) -> dict:
+    """Read a JSON file from the data folder, or return {} if it isn't there."""
+    path = common.DATA_FOLDER / file_name
+    if not path.exists():
+        return {}
+    with open(path, "r", encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def save_json(file_name: str, content: dict) -> None:
+    """Save a JSON file in the data folder."""
+    path = common.ensure_data_folder() / file_name
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(content, handle, indent=2, sort_keys=True)
+
+
+def set_up() -> None:
+    """Ask for permission once, check the network, and save both for scheduled runs."""
+    common.confirm_permission()
+    guess = common.guess_home_network()
+    typed = input(f"Your home network looks like {guess}. Press Enter to accept, or type the right one: ").strip()
+    network = common.check_network_is_safe_to_scan(typed or guess)
+    save_json(SETTINGS_FILE, {"network": str(network),
+                              "permission_confirmed": datetime.now().isoformat(timespec="minutes")})
+    print(f"\nSaved. Scheduled checks will look at {network}.")
+    print("Next: run   python3 -m homewatch.watch --schedule   to see how to run it every day.")
+
+
+def schedule_line() -> str:
+    """
+    Build the line that tells the Pi's built-in scheduler ("cron") to run
+    the checks every day at 03:17. (An odd minute, so it doesn't collide
+    with the many jobs that run on the hour.)
+    """
+    return (f"17 3 * * * cd {common.PROJECT_FOLDER} && {sys.executable} -m homewatch.watch "
+            f">> {common.DATA_FOLDER / 'watch.log'} 2>&1")
+
+
+# ---------------------------------------------------------------------------
+# The three checks, compared with last time
+# ---------------------------------------------------------------------------
+
+def find_new_devices(network: str) -> List[dict]:
+    """Check 1: take an inventory and return alerts for devices not in the baseline."""
+    devices = inventory.take_inventory(network)
+    baseline = inventory.load_baseline()
+    if not baseline:
+        inventory.save_baseline(devices, baseline)
+        print("No baseline yet: today's devices became the baseline.")
+        return []
+    new_devices = inventory.compare_with_baseline(devices, baseline)
+    inventory.save_inventory_csv(devices, datetime.now().strftime("%Y%m%d_%H%M"))
+    return [{"level": "MEDIUM", "title": "New device on your network",
+             "detail": f"{d.ip} {d.mac} {d.hostname or '(no name)'} {d.maker}".strip()}
+            for d in new_devices]
+
+
+def find_newly_open_doors(old_state: dict) -> tuple:
+    """
+    Check 2: audit every baseline device, and return (alerts, doors_open_now).
+
+    Only doors rated HIGH or MEDIUM that were NOT open last time become
+    alerts, so you are told about changes, not reminded of the same
+    finding every day. (The full list is always in the port audit report.)
+    """
+    targets = [(address, name) for address, name in port_audit.load_targets_from_baseline()
+               if common.is_private_home_address(address)]
+    findings = []
+    for address, name in targets:
+        findings.extend(port_audit.audit_device(address, name))
+    port_audit.write_report(findings, len(targets), datetime.now().strftime("%Y%m%d_%H%M"))
+
+    open_before = set(old_state.get("open_doors", []))
+    open_now = sorted({f"{f.address}|{f.port}" for f in findings if f.level in ("HIGH", "MEDIUM")})
+    alerts = [{"level": f.level, "title": f"Port {f.port} ({f.door_name}) is now open",
+               "detail": f"{f.address} {f.device_name}".strip()}
+              for f in findings
+              if f.level in ("HIGH", "MEDIUM") and f"{f.address}|{f.port}" not in open_before]
+    return alerts, open_now
+
+
+def find_dns_flags() -> List[dict]:
+    """Check 3: run the DNS watch if this computer runs Pi-hole; return HIGH and MEDIUM flags as alerts."""
+    if not dns_watch.PIHOLE_DATABASE.exists():
+        print("\nNo Pi-hole diary on this computer: skipping the DNS watch.")
+        return []
+    try:
+        flags = dns_watch.run(hours=24)
+    except SystemExit as problem:
+        print(problem)
+        return []
+    return [{"level": f.level, "title": f.title, "detail": f"{f.address} {f.label}. {f.detail}"}
+            for f in flags if f.level in ("HIGH", "MEDIUM")]
+
+
+def run_checks() -> List[dict]:
+    """Run all three checks, record alerts for what changed, and return them."""
+    settings = load_json(SETTINGS_FILE)
+    if not settings.get("permission_confirmed"):
+        raise SystemExit("Not set up yet. Run this first:  python3 -m homewatch.watch --setup")
+
+    old_state = load_json(STATE_FILE)
+    found = find_new_devices(settings["network"])
+    door_alerts, open_now = find_newly_open_doors(old_state)
+    found += door_alerts
+    found += find_dns_flags()
+
+    alerts = [record_alert(a["level"], a["title"], a["detail"]) for a in found]
+    save_json(STATE_FILE, {"last_run": datetime.now().isoformat(timespec="minutes"), "open_doors": open_now})
+
+    print(f"\nChecks finished: {len(alerts)} new alert(s).")
+    for alert in alerts:
+        print(f"  [{alert['level']}] {alert['title']}: {alert['detail']}")
+    if alerts and send_push(alerts):
+        print("A short alert was pushed to your phone.")
+    return alerts
+
+
+def main() -> None:
+    """Read the command-line options and do what was asked."""
+    parser = argparse.ArgumentParser(description="Run HomeWatch's checks without questions and alert on changes.")
+    parser.add_argument("--setup", action="store_true", help="Confirm permission and save your network (do this once).")
+    parser.add_argument("--schedule", action="store_true", help="Show the line that runs the checks every day.")
+    parser.add_argument("--test-alert", action="store_true", help="Record a test alert and push it if phone alerts are on.")
+    options = parser.parse_args()
+
+    common.print_banner("Watch", "Scheduled checks and alerts. Read-only on your devices.")
+    if options.setup:
+        set_up()
+    elif options.schedule:
+        print("\nTo run the checks every day at 03:17, type   crontab -e   and add this one line:\n")
+        print(schedule_line())
+    elif options.test_alert:
+        alert = record_alert("INFO", "Test alert", "If you can read this, HomeWatch alerts are working.")
+        print(f"\nTest alert written to {common.DATA_FOLDER / ALERTS_FILE}")
+        if send_push([alert]):
+            print("And pushed to your phone.")
+        else:
+            print("Phone alerts are off (no data/alert_settings.json), so nothing left your home.")
+    else:
+        run_checks()
+
+
+if __name__ == "__main__":
+    main()

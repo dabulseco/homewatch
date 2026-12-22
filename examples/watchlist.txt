@@ -1,0 +1,14 @@
+# watchlist.txt - copy this file into your data folder and edit it.
+#
+# One site per line. If any device asks about a listed site, or about
+# anything ending in it (cdn.bad-example.com matches bad-example.com),
+# dns_watch flags it HIGH.
+#
+# Where do names come from? Security researchers and agencies publish
+# "indicators" (site names used by known malware) with their reports.
+# Chapter 12 explains how to find and use them. HomeWatch ships with
+# an empty list on purpose: a stale list gives false comfort.
+#
+# Lines starting with # are ignored.
+
+bad-example.com

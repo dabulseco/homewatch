@@ -1,0 +1,14 @@
+# quiet_devices.txt - copy this file into your data folder and edit it.
+#
+# List the gadgets that SHOULD be boring: TVs, streaming boxes, cameras,
+# doorbells, printers, plugs. One per line. You can write a device's
+# label from baseline.json, or its address.
+#
+# dns_watch looks harder at these devices: after its first week, any
+# site one of them has never asked about before is flagged MEDIUM.
+#
+# Lines starting with # are ignored.
+
+Living room TV
+Doorbell camera
+192.168.1.20
