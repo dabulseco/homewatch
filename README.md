@@ -182,6 +182,14 @@ homewatch/
 └── data/                created on first run; your results (never committed)
 ```
 
+## Questions, corrections and contact
+
+Send comments, corrections and questions about HomeWatch or the book, or a message for the author, to the book's support desk:
+
+**<https://support.buildhi.org/hesk/>**
+
+One exception: if you have found a **security problem** in HomeWatch, please do not describe it at the support desk. Report it privately as [`SECURITY.md`](SECURITY.md) explains.
+
 ## Licence
 
 MIT. See [`LICENSE`](LICENSE).
