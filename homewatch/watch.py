@@ -3,13 +3,15 @@ watch.py - "Keep watching" (Chapter 13): scheduled checks and alerts.
 
 WHAT IT DOES
 ------------
-Runs the three HomeWatch checks one after another, without asking
+Runs HomeWatch's checks one after another, without asking
 questions, and tells you only about what CHANGED:
 
     1. Inventory   - is there a device that is not in your baseline?
     2. Port audit  - has a risky door opened that was shut last time?
     3. DNS watch   - did a device do something flagged HIGH or MEDIUM?
                      (Only on a Raspberry Pi running Pi-hole.)
+    4. Router      - have this computer's DNS servers changed, or has
+                     the router's UPnP service come back on?
 
 Anything new becomes an ALERT. Alerts are always written to a file in
 your data folder. If you choose, a short alert can also be pushed to
@@ -59,7 +61,7 @@ import urllib.request
 from datetime import datetime
 from typing import Dict, List
 
-from homewatch import common, dns_watch, inventory, port_audit
+from homewatch import common, dns_watch, inventory, port_audit, router_check
 
 
 SETTINGS_FILE = "watch_settings.json"      # Your network and your permission.
@@ -198,7 +200,7 @@ def schedule_line() -> str:
 
 
 # ---------------------------------------------------------------------------
-# The three checks, compared with last time
+# The checks, compared with last time
 # ---------------------------------------------------------------------------
 
 def find_new_devices(network: str) -> List[dict]:
@@ -254,8 +256,39 @@ def find_dns_flags() -> List[dict]:
             for f in flags if f.level in ("HIGH", "MEDIUM")]
 
 
+def find_router_changes(old_state: dict) -> tuple:
+    """
+    Check 4: has the "phone book" changed, or has UPnP come back on?
+
+    Returns (alerts, state_now). Two things are compared with last time:
+      - the DNS servers this computer has been told to use. A change you
+        did not make is the sign of a hijacked router (Chapter 3), so it
+        is a HIGH alert;
+      - whether the router's UPnP service answers. If it was silent and
+        now answers, something switched it back on (MEDIUM).
+    The first run only records what it sees; there is nothing to compare yet.
+    """
+    router = router_check.find_router_address()
+    if not common.is_private_home_address(router):
+        return [], {}
+    upnp_now, _ = router_check.ask_about_upnp(router)
+    dns_now = sorted(router_check.find_dns_servers())
+
+    alerts = []
+    dns_before = old_state.get("dns_servers")
+    if dns_before is not None and dns_now and dns_now != dns_before:
+        alerts.append({"level": "HIGH", "title": "The DNS servers this computer uses have changed",
+                       "detail": f"Before: {', '.join(dns_before) or 'none'}. Now: {', '.join(dns_now)}. "
+                                 "If you did not change them, see Chapter 14."})
+    if old_state.get("upnp") == router_check.UPNP_NO_ANSWER and upnp_now == router_check.UPNP_ON:
+        alerts.append({"level": "MEDIUM", "title": "Your router's UPnP service is answering again",
+                       "detail": f"Router {router}. Chapter 5 recommends switching UPnP off."})
+    # If DNS could not be read this time, keep the last known list.
+    return alerts, {"dns_servers": dns_now or dns_before, "upnp": upnp_now}
+
+
 def run_checks() -> List[dict]:
-    """Run all three checks, record alerts for what changed, and return them."""
+    """Run all four checks, record alerts for what changed, and return them."""
     settings = load_json(SETTINGS_FILE)
     if not settings.get("permission_confirmed"):
         raise SystemExit("Not set up yet. Run this first:  python3 -m homewatch.watch --setup")
@@ -265,9 +298,12 @@ def run_checks() -> List[dict]:
     door_alerts, open_now = find_newly_open_doors(old_state)
     found += door_alerts
     found += find_dns_flags()
+    router_alerts, router_state = find_router_changes(old_state)
+    found += router_alerts
 
     alerts = [record_alert(a["level"], a["title"], a["detail"]) for a in found]
-    save_json(STATE_FILE, {"last_run": datetime.now().isoformat(timespec="minutes"), "open_doors": open_now})
+    save_json(STATE_FILE, {"last_run": datetime.now().isoformat(timespec="minutes"),
+                           "open_doors": open_now, **router_state})
 
     print(f"\nChecks finished: {len(alerts)} new alert(s).")
     for alert in alerts:

@@ -167,7 +167,8 @@ class WatchTests(TemporaryDataFolder):
         pretend_audit = lambda address, name="": [open_door] if address == "192.168.1.20" else []
         with mock.patch.object(watch.inventory, "take_inventory", return_value=[]), \
              mock.patch.object(watch.port_audit, "audit_device", side_effect=pretend_audit), \
-             mock.patch.object(watch.dns_watch, "PIHOLE_DATABASE", self.data / "no-pihole-here.db"):
+             mock.patch.object(watch.dns_watch, "PIHOLE_DATABASE", self.data / "no-pihole-here.db"), \
+             mock.patch.object(watch, "find_router_changes", return_value=([], {})):
             first = watch.run_checks()
             second = watch.run_checks()
         self.assertEqual([alert["title"] for alert in first], ["Port 5555 (Android debugging (ADB)) is now open"])

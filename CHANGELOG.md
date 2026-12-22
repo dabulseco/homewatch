@@ -2,6 +2,14 @@
 
 All notable changes to HomeWatch. Dates are in year-month-day form.
 
+## 0.3.0 (2026-12-22) - router check, for expert review
+
+- `router_check`: finds the router; checks it for the 12 risky ports; asks its UPnP service one question (a single SSDP M-SEARCH for an Internet Gateway Device, sent only to the router); lists the DNS servers this computer uses and explains each; then asks the owner about the ten router settings from Chapter 5. Never logs in, never asks for a password, changes nothing.
+- `defend` now reads the router check's to-do items, and shows a door reported by both the port audit and the router check once.
+- `watch` has a fourth check: a HIGH alert if this computer's DNS servers change, a MEDIUM alert if the router's UPnP service starts answering again.
+- 18 more self-checks (68 in all). None touches a real network.
+- Not yet run against a real router.
+
 ## 0.2.0 (2026-12-21) - Part III tools, for expert review
 
 - `dns_watch`: reads Pi-hole's query database (read-only) and reports, per device, lookups, blocked lookups, new sites, night-time activity, clockwork check-ins and watch-list hits; learns for seven days before reporting anything as new; lists devices the Pi never heard from.

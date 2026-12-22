@@ -25,12 +25,25 @@ You should never have to take a security tool's word for what it does. This page
 | `identify.py`, `knock` | The opening of a TCP connection, closed at once. **No data is sent** | Each device you own, on the ports in `SIGNATURE_PORTS` | Recognises device types by the ports they open |
 | `identify.py`, `read_web_title` | An ordinary web request for the front page (`GET /`), reading at most 64 KB | Each device you own, on ports 80, 443 and 8080 | Reads the page title, which usually names brand and model |
 
+### The router check (Chapters 5 and 11)
+
+| Tool and function | What it sends | Sent to | Why |
+| --- | --- | --- | --- |
+| `router_check.py`, `find_router_address` | **Nothing over the network.** Runs one built-in command on this computer (`route -n get default` on a Mac, `ip route show default` on Linux, `route print -4 0.0.0.0` on Windows) and reads the answer | — | Finds the router's address |
+| `router_check.py`, `automatic_checks` | The same 12 TCP knocks as the port audit (it calls `port_audit.audit_device`), and, if the router has a web page, one request for its front page to read the title (`identify.read_web_title`) | Your router only | Finds open doors on the router |
+| `router_check.py`, `ask_about_upnp` | One small UDP packet: the standard UPnP discovery question (`M-SEARCH`) asking for an "Internet Gateway Device" | Your router only, port 1900. It is sent to the router's own address, not broadcast to the whole network | Learns whether the router's UPnP service is switched on |
+| `router_check.py`, `find_dns_servers` | **Nothing over the network.** Reads `/etc/resolv.conf` (Linux), or runs `scutil --dns` (Mac), `ipconfig /all` (Windows) or `resolvectl dns` (Linux) on this computer | — | Lists the DNS servers this computer has been told to use |
+| `router_check.py`, `ask_questions` | **Nothing.** It asks *you* ten questions and records yes / no / don't know. It never asks for a password | — | Covers the settings only the owner can see |
+| `watch.py`, `find_router_changes` | The UPnP question and the DNS-server reading above, once per scheduled run | Your router only | Alerts if the DNS servers change or UPnP comes back on |
+
+The router check never logs in to the router, and it cannot test the router from the internet side: that would need a computer outside your home, and HomeWatch uses no outside services.
+
 ### The Part III tools (Chapters 12 and 13)
 
 | Tool and function | What it sends | Sent to | Why |
 | --- | --- | --- | --- |
 | `dns_watch.py`, `open_read_only` | **Nothing over the network.** Opens Pi-hole's database file on the same computer, read-only (`sqlite3.connect` with `mode=ro`) | — | Reads the diary of DNS lookups |
-| `watch.py`, `find_new_devices`, `find_newly_open_doors`, `find_dns_flags` | Exactly what `inventory`, `port_audit` and `dns_watch` send (rows above). Nothing new | Your own devices | Runs the same checks on a schedule |
+| `watch.py`, `find_new_devices`, `find_newly_open_doors`, `find_dns_flags` | Exactly what `inventory`, `port_audit` and `dns_watch` send (their own rows in these tables). Nothing new | Your own devices | Runs the same checks on a schedule |
 | `watch.py`, `send_push` | **Only if you created `data/alert_settings.json`:** one short message. By default it holds counts only ("2 new alert(s), 1 high"), with no addresses or names | The address you typed into that file (for example a topic at ntfy.sh). Must be `https://`, or a private address in your home | Alerts on your phone |
 | `defend.py`, `recheck_door` | The opening of a TCP connection, closed at once (it calls `port_audit.check_door`) | The one device and port you say you fixed | Proves the fix worked |
 | `defend.py`, `block_site` | **Nothing over the network.** After you type YES, runs Pi-hole's own command `pihole deny <site>` on the same computer | — | Blocks a site on your own Pi-hole |

@@ -7,7 +7,8 @@ The other HomeWatch tools find things. This one helps you DEAL with
 them, one at a time, in order of importance:
 
     1. It gathers the latest findings: risky open doors (port audit),
-       new devices (inventory) and flags from the DNS watch.
+       router settings (router check), new devices (inventory) and
+       flags from the DNS watch.
     2. It turns them into a to-do list, most serious first.
     3. It walks you through each item: what it means, what to do, and
        how to prove the fix worked.
@@ -157,6 +158,17 @@ def todo_from_dns_flags() -> List[TodoItem]:
     return items
 
 
+def todo_from_router_check() -> List[TodoItem]:
+    """Turn the to-do items from the latest router check (Chapters 5 and 11) into to-do items here."""
+    path = newest_file("router_check_*.json")
+    if not path:
+        return []
+    report = json.loads(path.read_text(encoding="utf-8"))
+    return [TodoItem(key=entry["key"], level=entry["level"], title=entry["title"], why=entry["why"],
+                     steps=entry["steps"], address=entry.get("address", ""), port=entry.get("port", 0))
+            for entry in report.get("todo", [])]
+
+
 def load_actions() -> Dict[str, dict]:
     """Load your earlier decisions."""
     path = common.DATA_FOLDER / ACTIONS_FILE
@@ -185,7 +197,15 @@ def build_todo_list(include_settled: bool = False) -> List[TodoItem]:
     itself if a later check finds the same problem again.
     (See `is_settled` for the exact rule.)
     """
-    items = todo_from_open_doors() + todo_from_new_devices() + todo_from_dns_flags()
+    found = (todo_from_open_doors() + todo_from_router_check()
+             + todo_from_new_devices() + todo_from_dns_flags())
+    # The port audit and the router check can both report the same open
+    # door on the router. Keep the first report of each item only.
+    items, seen = [], set()
+    for item in found:
+        if item.key not in seen:
+            seen.add(item.key)
+            items.append(item)
     if not include_settled:
         actions = load_actions()
         items = [item for item in items if not is_settled(item, actions)]
@@ -193,12 +213,22 @@ def build_todo_list(include_settled: bool = False) -> List[TodoItem]:
     return sorted(items, key=lambda item: (order.get(item.level, 3), item.key))
 
 
+# For each kind of to-do item (the first part of its key), the reports
+# that would show the same problem again if it has not really gone away.
+REPORTS_BY_KIND = {
+    "door": ["port_audit_*.json", "router_check_*.json"],
+    "new": ["inventory_*.csv"],
+    "dns": ["dns_watch_*.json"],
+    "router": ["router_check_*.json"],
+}
+
+
 def is_settled(item: TodoItem, actions: Dict[str, dict]) -> bool:
     """
     True if you have already dealt with this item.
 
     "accepted" (you looked and decided it is fine) hides the item for good.
-    "done" hides it only if the newest report of that kind is OLDER than
+    "done" hides it only while every report of that kind is OLDER than
     your decision; if a newer check still shows the problem, it returns.
     """
     decision = actions.get(item.key)
@@ -207,12 +237,12 @@ def is_settled(item: TodoItem, actions: Dict[str, dict]) -> bool:
     if decision["status"] == "accepted":
         return True
     if decision["status"] == "done":
-        pattern = {"door": "port_audit_*.json", "new": "inventory_*.csv", "dns": "dns_watch_*.json"}[item.key.split("|")[0]]
-        newest = newest_file(pattern)
-        if not newest:
-            return True
-        report_time = datetime.fromtimestamp(newest.stat().st_mtime)
-        return report_time <= datetime.fromisoformat(decision["when"])
+        # Which kind of report would show this problem again?
+        kind = item.key.split("|")[0]
+        reports = [newest_file(pattern) for pattern in REPORTS_BY_KIND[kind]]
+        decided = datetime.fromisoformat(decision["when"])
+        return all(datetime.fromtimestamp(report.stat().st_mtime) <= decided
+                   for report in reports if report)
     return False
 
 

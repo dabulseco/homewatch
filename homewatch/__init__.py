@@ -11,6 +11,8 @@ Tools in this folder:
     port_audit.py  - Chapter 11: check your devices for risky open
                      "doors" (ports), starting with Android debugging
                      on port 5555.
+    router_check.py - Chapters 5 and 11: check your router's doors, UPnP
+                     and DNS, then walk you through its ten settings.
     dns_watch.py   - Chapter 12: read your Pi-hole's diary and report
                      what each device has been asking about.
     watch.py       - Chapter 13: run the checks on a schedule and alert
