@@ -128,7 +128,7 @@ def todo_from_new_devices() -> List[TodoItem]:
             items.append(TodoItem(
                 key=f"new|{row['mac']}",
                 level="MEDIUM",
-                title=f"Unrecognised device {row['ip']} ({read_cell(row['hostname']) or 'no name'})",
+                title=f"Unrecognized device {row['ip']} ({read_cell(row['hostname']) or 'no name'})",
                 why="A device joined your network that is not in your baseline of known devices.",
                 steps=[
                     f"Find out what it is:  python3 -m homewatch.identify --target {row['ip']}  (Chapter 10).",

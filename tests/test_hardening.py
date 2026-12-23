@@ -1,5 +1,5 @@
 """
-test_hardening.py - Automatic checks for HomeWatch's defences against
+test_hardening.py - Automatic checks for HomeWatch's defenses against
 devices that misbehave (added in version 0.3.1 after an outside review).
 
 HOW TO RUN (from the HomeWatch folder):
@@ -170,7 +170,7 @@ class CleanedEverywhereTests(TemporaryDataFolder):
         self.assertNotIn("\\u001b", (self.data / watch.ALERTS_FILE).read_text(encoding="utf-8"))
 
     def test_to_do_list_on_screen(self):
-        item = defend.TodoItem(key="new|aa", level="MEDIUM", title=f"Unrecognised device tv{ESCAPE}[2J",
+        item = defend.TodoItem(key="new|aa", level="MEDIUM", title=f"Unrecognized device tv{ESCAPE}[2J",
                                why="w", steps=[f"step{ESCAPE}[1m"])
         screen = io.StringIO()
         with contextlib.redirect_stdout(screen):
@@ -391,7 +391,7 @@ class NameServiceTests(unittest.TestCase):
             dns_header(1) + b"\xc0",                         # A pointer with its second half missing.
             dns_header(1) + b"\xc0\xff",                     # A pointer to beyond the end.
             dns_header(1) + b"\x00" + struct.pack("!HHIH", 16, 1, 120, 500) + b"\x04abcd",  # Claims 500 bytes, has 5.
-            dns_header(1) + b"\xc0\x0c",                     # A pointer to itself, for ever.
+            dns_header(1) + b"\xc0\x0c",                     # A pointer to itself, forever.
             dns_header(65535),                               # Claims 65,535 answers and holds none.
         ]
         for packet in cut_off:
@@ -399,12 +399,12 @@ class NameServiceTests(unittest.TestCase):
         for length in range(len(self.GOOD_REPLY)):           # The good reply, cut at every possible point.
             identify.read_dns_answers(self.GOOD_REPLY[:length])
 
-    def test_two_thousand_replies_of_rubbish_never_cause_an_error(self):
-        dice = random.Random(2027)                           # A fixed seed: the same rubbish on every run.
+    def test_two_thousand_replies_of_garbage_never_cause_an_error(self):
+        dice = random.Random(2027)                           # A fixed seed: the same garbage on every run.
         for _ in range(2000):
-            rubbish = bytes(dice.randrange(256) for _ in range(dice.randrange(0, 120)))
-            self.assertIsInstance(identify.read_dns_answers(rubbish), list)
-            self.assertIsInstance(identify.read_dns_answers(dns_header(dice.randrange(4)) + rubbish), list)
+            garbage = bytes(dice.randrange(256) for _ in range(dice.randrange(0, 120)))
+            self.assertIsInstance(identify.read_dns_answers(garbage), list)
+            self.assertIsInstance(identify.read_dns_answers(dns_header(dice.randrange(4)) + garbage), list)
 
     def test_names_in_replies_are_cleaned(self):
         reply = (dns_header(1) + b"\x02ab\x00" + struct.pack("!HHIH", 12, 1, 120, 12)
@@ -418,7 +418,7 @@ class NameServiceTests(unittest.TestCase):
                 identify.build_dns_question(bad, 16)
         self.assertEqual(identify.ask_device("192.168.1.20", "a" * 300, 16), [], "an unusable name must send nothing")
 
-    def test_a_device_that_answers_with_rubbish_cannot_stop_the_scan(self):
+    def test_a_device_that_answers_with_garbage_cannot_stop_the_scan(self):
         device = PretendNameDevice(self, dns_header(1) + b"\x03abc")
         self.assertEqual(identify.ask_device("127.0.0.1", "1.0.0.127.in-addr.arpa", 12, port=device.port), [])
 
@@ -640,7 +640,7 @@ class BugFixTests(TemporaryDataFolder):
             release.wait(10)
             return ("tv.lan", [], [])
 
-        self.addCleanup(release.set)                           # Let the pretend lookups finish afterwards.
+        self.addCleanup(release.set)                           # Let the pretend lookups finish afterward.
         with mock.patch.object(socket, "gethostbyaddr", side_effect=slow_lookup):
             names = [inventory.lookup_hostname(f"192.168.1.{number}", wait_seconds=0.01) for number in range(1, 31)]
             waiting = [thread for thread in threading.enumerate() if thread.name.startswith("ThreadPoolExecutor")]
@@ -650,27 +650,27 @@ class BugFixTests(TemporaryDataFolder):
 
 
 # ---------------------------------------------------------------------------
-# 7. The computer running HomeWatch must recognise itself (added in 0.3.2)
+# 7. The computer running HomeWatch must recognize itself (added in 0.3.2)
 # ---------------------------------------------------------------------------
 
 class ThisComputerTests(unittest.TestCase):
     """
     The author's own laptop once appeared in his inventory as an unnamed
     stranger with risky open doors. It was the Mac running the scan: a Mac
-    lists its own address in its table of neighbours, with no name.
+    lists its own address in its table of neighbors, with no name.
     """
 
-    def take(self, neighbours: dict) -> list:
-        """Run the inventory with a pretend table of neighbours; this computer is 192.168.1.23."""
+    def take(self, neighbors: dict) -> list:
+        """Run the inventory with a pretend table of neighbors; this computer is 192.168.1.23."""
         with mock.patch.object(inventory, "knock_on_every_address"), \
-                mock.patch.object(inventory, "read_arp_table", return_value=neighbours), \
+                mock.patch.object(inventory, "read_arp_table", return_value=neighbors), \
                 mock.patch.object(inventory, "lookup_hostname", return_value=""), \
                 mock.patch.object(common, "find_this_computers_address", return_value="192.168.1.23"), \
                 mock.patch.object(socket, "gethostname", return_value="Dylans-MacBook-Pro.local"), \
                 contextlib.redirect_stdout(io.StringIO()):
             return inventory.take_inventory("192.168.1.0/24")
 
-    def test_a_computer_that_lists_itself_is_labelled_not_left_anonymous(self):
+    def test_a_computer_that_lists_itself_is_labeled_not_left_anonymous(self):
         # As on a Mac: this computer's own address is in the table, with a private hardware address.
         devices = self.take({"192.168.1.1": "a4:2b:b0:12:34:56", "192.168.1.23": "6e:4c:3e:aa:bb:cc"})
         mine = [d for d in devices if d.ip == "192.168.1.23"]
@@ -680,7 +680,7 @@ class ThisComputerTests(unittest.TestCase):
         self.assertEqual(mine[0].mac, "6e:4c:3e:aa:bb:cc")      # The address the network really sees.
 
     def test_a_computer_that_leaves_itself_out_is_added(self):
-        # As on Windows and Linux: the table holds only the neighbours.
+        # As on Windows and Linux: the table holds only the neighbors.
         devices = self.take({"192.168.1.1": "a4:2b:b0:12:34:56"})
         mine = [d for d in devices if d.ip == "192.168.1.23"]
         self.assertEqual(len(mine), 1)

@@ -286,7 +286,7 @@ def judge_dns_server(server: str, router: str) -> tuple:
         return "INFO", "a device inside your home (for example a Pi-hole, Chapter 12). Fine if you set it up."
     if server in WELL_KNOWN_DNS:
         return "INFO", f"{WELL_KNOWN_DNS[server]}, a large public DNS service. Fine if you or your provider chose it."
-    return "MEDIUM", ("a server on the internet that HomeWatch does not recognise. It is usually your internet "
+    return "MEDIUM", ("a server on the internet that HomeWatch does not recognize. It is usually your internet "
                       "provider's own, but check: compare it with the DNS servers your provider publishes. "
                       "A DNS server nobody in your home chose is the sign of a hijacked router (Chapter 3).")
 
@@ -443,7 +443,7 @@ def build_todo(report: RouterReport) -> List[dict]:
     for server in report.dns_servers:
         if server["level"] == "MEDIUM":
             todo.append({"key": f"router|dns-server|{server['address']}", "level": "MEDIUM",
-                         "title": f"This computer uses a DNS server HomeWatch does not recognise: {server['address']}",
+                         "title": f"This computer uses a DNS server HomeWatch does not recognize: {server['address']}",
                          "why": "It is " + server["meaning"],
                          "steps": ["Find the DNS servers your internet provider publishes (their support pages, or call them).",
                                    "If it matches, accept this item. If it does not, follow 'If the router is the problem' in Chapter 14."]})
@@ -476,8 +476,8 @@ def write_report(report: RouterReport, stamp: str) -> Path:
     lines = [f"# HomeWatch router check, {stamp}", "",
              f"Router: {report.router}" + (f" (its settings page calls itself: {report.page_title})" if report.page_title else ""), "",
              *([f"The router's settings page sends visitors on to {report.page_sent_elsewhere}. HomeWatch did not "
-                "follow. This is normal when the name is the maker's own set-up address; if you do not "
-                "recognise it, look it up before you type a password there.", ""]
+                "follow. This is normal when the name is the maker's own setup address; if you do not "
+                "recognize it, look it up before you type a password there.", ""]
                if report.page_sent_elsewhere else []),
              "## What HomeWatch could see for itself", "",
              "### Open doors on the router", ""]

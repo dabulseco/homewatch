@@ -88,7 +88,7 @@ def clean_text(value, limit: int = 200, keep_line_breaks: bool = False) -> str:
 
     A device chooses its own name, its web page's title and the names it
     looks up. A hostile device could hide "control characters" in them:
-    invisible codes that can clear your terminal window, recolour text,
+    invisible codes that can clear your terminal window, recolor text,
     or make a line read differently from what was really sent. This
     function removes every such character and keeps the visible text.
 

@@ -38,5 +38,5 @@ Please don't open a public issue. See `SECURITY.md`.
    python3 tools/checksums.py --write
    ```
 
-3. Commit, then tag the release (for example `v0.3.1`) on GitHub.
+3. Commit, then tag the release (for example `v0.3.3`) on GitHub.
 4. Attach the release's download file to the release, and publish that file's SHA-256 checksum in two places: on the release page, and in the book and on its website (see "Verifying your copy" in `SECURITY.md`).

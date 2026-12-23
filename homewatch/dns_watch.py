@@ -197,7 +197,7 @@ def read_lookups(database_path: Path, since: int) -> List[Lookup]:
 # Step 2: small helpers
 # ---------------------------------------------------------------------------
 
-# Short endings that are shared by many unrelated organisations, such as
+# Short endings that are shared by many unrelated organizations, such as
 # the "co" in "bbc.co.uk". When we see one, the site name needs three parts.
 SHARED_ENDINGS = {"co", "com", "org", "net", "ac", "gov", "edu"}
 
@@ -264,7 +264,7 @@ def find_clockwork(times_by_name: Dict[str, List[int]]) -> List[str]:
     and the next. If the gaps are all nearly the same length, the device
     is checking in on a timer. Many honest devices do this (to set their
     clock, or to ask their maker's service "any news?"), so clockwork is
-    a clue, not an accusation. It matters when you don't recognise the name.
+    a clue, not an accusation. It matters when you don't recognize the name.
     """
     found = []
     for name, times in times_by_name.items():
@@ -307,10 +307,10 @@ def still_learning(known: dict, now: datetime) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# Step 4: summarise each device and raise flags
+# Step 4: summarize each device and raise flags
 # ---------------------------------------------------------------------------
 
-def summarise(lookups: List[Lookup], baseline_by_address: Dict[str, dict], known: dict,
+def summarize(lookups: List[Lookup], baseline_by_address: Dict[str, dict], known: dict,
               quiet_devices: List[str], watchlist: List[str], learning: bool) -> List[DeviceSummary]:
     """
     Turn the raw list of lookups into one summary per device.
@@ -428,7 +428,7 @@ def write_report(summaries: List[DeviceSummary], flags: List[Flag], silent: List
         lines.append(f"| {s.address} {s.label}{quiet} | {s.lookups} | {s.blocked} | {s.site_count} "
                      f"| {s.night_lookups} | {', '.join(s.busiest_sites)} |")
     lines += ["", "## Clockwork check-ins", "",
-              "Names a device asks about on a timer. Normal for many devices; look up any you don't recognise.", ""]
+              "Names a device asks about on a timer. Normal for many devices; look up any you don't recognize.", ""]
     any_clockwork = False
     for s in summaries:
         for entry in s.clockwork:
@@ -454,7 +454,7 @@ def run(hours: int = 24, database_path: Optional[Path] = None) -> List[Flag]:
     baseline_by_address = load_baseline_by_address()
     known = load_known_sites()
     learning = still_learning(known, now)
-    summaries = summarise(lookups, baseline_by_address, known,
+    summaries = summarize(lookups, baseline_by_address, known,
                           read_list_file(QUIET_DEVICES_FILE), read_list_file(WATCHLIST_FILE), learning)
     save_known_sites(known)
 

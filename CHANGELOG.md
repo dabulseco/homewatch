@@ -2,9 +2,16 @@
 
 All notable changes to HomeWatch. Dates are in year-month-day form.
 
-## 0.3.2 (2026-12-23) - the inventory recognises the computer it runs on
+## 0.3.3 (2026-12-23) - American spelling throughout
 
-- `inventory`: the computer running HomeWatch is now always labelled "this computer". Before, that only happened when the computer was missing from its own table of neighbours. A Mac lists itself there, with no name, so the author's own laptop appeared in his inventory as an unnamed device with risky open doors (the story is in Chapter 10 of the book).
+- Every message HomeWatch prints, every comment and every document now uses American spelling, to match the book. For example, the inventory now says "private (randomized) address" and asks "do I recognize it?".
+- Nothing HomeWatch does has changed, and the files in your `data` folder from earlier versions keep working. Reports saved by an earlier version keep the wording they were written with.
+- For anyone reading or changing the code: three helpers were renamed to match (`normalize_mac` and `is_randomized_mac` in `inventory.py`, `summarize` in `dns_watch.py`).
+- The same 120 self-checks, all passing. None touches a real network.
+
+## 0.3.2 (2026-12-23) - the inventory recognizes the computer it runs on
+
+- `inventory`: the computer running HomeWatch is now always labeled "this computer". Before, that only happened when the computer was missing from its own table of neighbors. A Mac lists itself there, with no name, so the author's own laptop appeared in his inventory as an unnamed device with risky open doors (the story is in Chapter 10 of the book).
 - 3 more self-checks (120 in all). None touches a real network.
 
 ## 0.3.1 (2026-12-23) - security hardening after a code review

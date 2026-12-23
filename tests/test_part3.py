@@ -7,7 +7,7 @@ HOW TO RUN (from the HomeWatch folder):
 
 These tests never touch your real network, your real Pi-hole or your
 real data folder. Each test works in a temporary folder that is thrown
-away afterwards, with a small pretend Pi-hole diary made on the spot.
+away afterward, with a small pretend Pi-hole diary made on the spot.
 """
 
 import json
@@ -100,14 +100,14 @@ class DnsWatchTests(TemporaryDataFolder):
         known = {"started": datetime.now().isoformat(), "devices": {}}
         first = [dns_watch.Lookup(1000, "192.168.1.20", "tv.example.com", False)]
 
-        summaries = dns_watch.summarise(first, baseline, known, ["living room tv"], [], learning=True)
+        summaries = dns_watch.summarize(first, baseline, known, ["living room tv"], [], learning=True)
         self.assertEqual(summaries[0].new_sites, [])          # learning: stay quiet
         self.assertTrue(summaries[0].is_quiet_device)         # matched by its label
 
         second = first + [dns_watch.Lookup(2000, "192.168.1.20", "x.surprise.example.org", False)]
-        summaries = dns_watch.summarise(second, baseline, known, ["living room tv"], [], learning=False)
+        summaries = dns_watch.summarize(second, baseline, known, ["living room tv"], [], learning=False)
         self.assertEqual(summaries[0].new_sites, ["example.org"])
-        summaries = dns_watch.summarise(second, baseline, known, ["living room tv"], [], learning=False)
+        summaries = dns_watch.summarize(second, baseline, known, ["living room tv"], [], learning=False)
         self.assertEqual(summaries[0].new_sites, [])          # reported once, then remembered
 
     def test_flags_watchlist_is_high_and_quiet_device_news_is_medium(self):

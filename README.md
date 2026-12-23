@@ -157,7 +157,7 @@ python3 -m unittest discover tests -v
 ```
 homewatch/
 ├── README.md            this file
-├── LICENSE              MIT licence
+├── LICENSE              MIT license
 ├── SECURITY.md          how to report a problem; how to verify your copy
 ├── CONTRIBUTING.md      house rules for changes
 ├── CHANGELOG.md         what changed in each version
@@ -194,6 +194,6 @@ Send comments, corrections and questions about HomeWatch or the book, or a messa
 
 One exception: if you have found a **security problem** in HomeWatch, please do not describe it at the support desk. Report it privately as [`SECURITY.md`](SECURITY.md) explains.
 
-## Licence
+## License
 
 MIT. See [`LICENSE`](LICENSE).

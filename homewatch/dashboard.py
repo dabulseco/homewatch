@@ -62,7 +62,7 @@ DEFAULT_PORT = 8484
 # the browser would still refuse to run it as a script.
 PAGE_RULES = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 
-# The page's appearance. Colours for the three levels, a readable width,
+# The page's appearance. Colors for the three levels, a readable width,
 # and tables that scroll sideways on a phone instead of breaking the page.
 PAGE_STYLE = """
 body { font-family: system-ui, sans-serif; max-width: 62rem; margin: 2rem auto; padding: 0 1rem;
@@ -105,7 +105,7 @@ def table(headings: List[str], rows: List[List[str]], empty_message: str) -> str
 
 
 def level_cell(level: str) -> str:
-    """A coloured cell for HIGH / MEDIUM / INFO."""
+    """A colored cell for HIGH / MEDIUM / INFO."""
     level = level if level in ("HIGH", "MEDIUM", "INFO") else "INFO"
     return f'<span class="{level}">{level}</span>'
 

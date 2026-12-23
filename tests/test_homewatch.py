@@ -68,9 +68,9 @@ class ArpParsingTests(unittest.TestCase):
         self.assertNotIn("192.168.1.255", table)
         self.assertNotIn("224.0.0.22", table)
 
-    def test_randomised_mac_is_recognised(self):
-        self.assertTrue(inventory.is_randomised_mac("da:11:22:33:44:55"))
-        self.assertFalse(inventory.is_randomised_mac("a4:2b:b0:01:02:03"))
+    def test_randomized_mac_is_recognized(self):
+        self.assertTrue(inventory.is_randomized_mac("da:11:22:33:44:55"))
+        self.assertFalse(inventory.is_randomized_mac("a4:2b:b0:01:02:03"))
 
 
 class BaselineTests(unittest.TestCase):

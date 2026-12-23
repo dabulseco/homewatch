@@ -35,7 +35,7 @@ For each door, the device answers in one of three ways:
 That distinction matters. The CleanYourTV project makes the same point
 about its own check: only "connection refused" proves port 5555 is closed.
 
-IT IS READ-ONLY. It opens a connection, closes it straight away, and
+IT IS READ-ONLY. It opens a connection, closes it right away, and
 sends nothing else. It never logs in, guesses passwords or changes settings.
 """
 
@@ -72,7 +72,7 @@ DOORS_TO_CHECK = [
              "debugging. Restart it, then run this audit again. It should now say CLOSED. "
              "If you cannot find the setting, unplug the device and see Chapter 7."),
     DoorInfo(23, "Telnet (old remote control)", "HIGH",
-             "Telnet sends passwords as plain text and is a favourite target of botnets.",
+             "Telnet sends passwords as plain text and is a favorite target of botnets.",
              "Look for Telnet in the device's settings and turn it off. If you can't, "
              "check for a firmware update, or replace the device."),
     DoorInfo(3389, "Windows Remote Desktop", "HIGH",

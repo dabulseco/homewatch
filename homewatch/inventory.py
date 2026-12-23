@@ -108,7 +108,7 @@ IP_PATTERN = r"(\d{1,3}(?:\.\d{1,3}){3})"
 MAC_PATTERN = r"([0-9a-fA-F]{1,2}(?:[:-][0-9a-fA-F]{1,2}){5})"
 
 
-def normalise_mac(raw_mac: str) -> str:
+def normalize_mac(raw_mac: str) -> str:
     """
     Write every MAC address the same way: lowercase, two digits per part,
     separated by colons. Different systems print them differently:
@@ -153,7 +153,7 @@ def parse_arp_output(text: str) -> Dict[str, str]:
         mac_match = re.search(MAC_PATTERN, line)
         if not ip_match or not mac_match:
             continue  # Lines such as "(incomplete)" or headers.
-        mac = normalise_mac(mac_match.group(1))
+        mac = normalize_mac(mac_match.group(1))
         if is_real_device_mac(mac):
             found[ip_match.group(1)] = mac
     return found
@@ -211,7 +211,7 @@ def lookup_hostname(address: str, wait_seconds: float = 2.0) -> str:
         return ""
 
 
-def is_randomised_mac(mac: str) -> bool:
+def is_randomized_mac(mac: str) -> bool:
     """
     Many phones and laptops now use a *random* MAC address on each Wi-Fi
     network, for privacy. Those addresses have a special marker: the
@@ -229,8 +229,8 @@ def lookup_maker(mac: str) -> str:
     Uses the optional `mac-vendor-lookup` package if it is installed;
     otherwise returns a helpful note.
     """
-    if is_randomised_mac(mac):
-        return "private (randomised) address - often a phone, tablet or laptop"
+    if is_randomized_mac(mac):
+        return "private (randomized) address - often a phone, tablet or laptop"
     try:
         from mac_vendor_lookup import MacLookup  # Optional package.
         return common.clean_text(MacLookup().lookup(mac), 80)
@@ -309,7 +309,7 @@ def take_inventory(network_text: Optional[str] = None) -> List[Device]:
 
     ONE LINE IN THE LIST IS THE COMPUTER RUNNING HOMEWATCH, and it is
     easy to mistake for a stranger. Some systems (Macs among them) list
-    their own address in their table of neighbours, usually with no name;
+    their own address in their table of neighbors, usually with no name;
     others leave themselves out. Either way, HomeWatch finds its own
     address and labels that line "this computer", so you are never left
     wondering about the laptop in front of you.
@@ -351,7 +351,7 @@ def this_computers_mac() -> str:
     """
     This computer's own hardware address, as Python reports it.
     (If the computer uses a private Wi-Fi address, this may be a different
-    one; that's fine, it is only used to recognise this computer next time.)
+    one; that's fine, it is only used to recognize this computer next time.)
     """
     number = uuid.getnode()
     return ":".join(f"{(number >> shift) & 0xff:02x}" for shift in range(40, -1, -8))
@@ -372,8 +372,8 @@ def compare_with_baseline(devices: List[Device], baseline: Dict[str, dict]) -> L
         elif baseline:
             device.notes.append("NEW - not in your baseline. Find out what this is.")
             new_devices.append(device)
-        if is_randomised_mac(device.mac):
-            device.notes.append("Randomised address: it may show as 'new' after it reconnects.")
+        if is_randomized_mac(device.mac):
+            device.notes.append("Randomized address: it may show as 'new' after it reconnects.")
     return new_devices
 
 
@@ -419,7 +419,7 @@ def main() -> None:
     save_inventory_csv(devices, stamp)
 
     if baseline and new_devices:
-        print(f"\n{len(new_devices)} new device(s). For each one, ask: do I recognise it?")
+        print(f"\n{len(new_devices)} new device(s). For each one, ask: do I recognize it?")
         print("If yes, run again with --update-baseline. If not, see Chapter 10.")
     elif baseline:
         print("\nNo new devices since your baseline.")

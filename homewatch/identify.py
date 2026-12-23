@@ -196,7 +196,7 @@ def read_dns_name(packet: bytes, offset: int):
     parts = []
     jumped = False
     end_offset = offset
-    for _ in range(64):  # A safety limit against pointers that go round in circles.
+    for _ in range(64):  # A safety limit against pointers that go around in circles.
         if offset >= len(packet):
             raise BadReply("the name runs past the end of the answer")
         length = packet[offset]
@@ -235,7 +235,7 @@ def read_dns_answers(packet: bytes) -> List[tuple]:
 
     If the reply is malformed, this returns whatever was read correctly
     before the fault (often nothing). It never raises an error: a device
-    must not be able to stop HomeWatch by sending rubbish.
+    must not be able to stop HomeWatch by sending garbage.
     """
     results = []
     try:
@@ -492,7 +492,7 @@ HOW_TO_CONFIRM = [
 
 # Clues that point to the same KIND of device are added together, even when
 # they are worded differently ("Epson printer" and "printer (direct printing)").
-# Each kind is recognised by words in the clue. The order matters: the first
+# Each kind is recognized by words in the clue. The order matters: the first
 # kind whose word appears wins.
 DEVICE_KINDS = [
     ("printer", ["printer"]),
@@ -555,7 +555,7 @@ def identify(address: str, mac: str = "", known_name: str = "") -> Identity:
     identity.clues.extend(clues_from_ports(address))
     identity.clues.extend(clues_from_web(address))
     if mac and len(mac) >= 2 and mac[1] in "26ae":
-        identity.clues.append(Clue("name", "it uses a private (randomised) hardware address",
+        identity.clues.append(Clue("name", "it uses a private (randomized) hardware address",
                                    "", 1))
     weigh_clues(identity)
     return identity

@@ -21,7 +21,7 @@ HomeWatch treats **every device on your network as possibly hostile**, including
 - put hidden control characters on your screen or in your saved reports (every name and title is cleaned);
 - plant a formula in the spreadsheet file, or a script in the dashboard page.
 
-A way round any of these is a security problem, and counts below.
+A way around any of these is a security problem, and counts below.
 
 ## What counts
 
@@ -37,7 +37,7 @@ A way round any of these is a security problem, and counts below.
 ## What doesn't count
 
 - Findings that HomeWatch *reports* about your own devices (for example an open port 5555). Those are the tool doing its job. See the book for what to do about them.
-- The behaviour of the optional third-party package `mac-vendor-lookup`. Report that to its own maintainers.
+- The behavior of the optional third-party package `mac-vendor-lookup`. Report that to its own maintainers.
 
 ## Verifying your copy
 
