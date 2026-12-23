@@ -59,7 +59,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, asdict, field
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional
 
 from homewatch import common
 
@@ -150,14 +150,16 @@ def open_read_only(database_path: Path) -> sqlite3.Connection:
     Either way, HomeWatch has no ability to write to the diary.
     """
     address = database_path.resolve().as_uri()
-    try:
-        connection = sqlite3.connect(f"{address}?mode=ro", uri=True, timeout=10)
-        connection.execute("SELECT 1 FROM queries LIMIT 1")
-        return connection
-    except sqlite3.OperationalError:
-        connection = sqlite3.connect(f"{address}?immutable=1", uri=True, timeout=10)
-        connection.execute("SELECT 1 FROM queries LIMIT 1")
-        return connection
+    last_problem = None
+    for way in ("mode=ro", "immutable=1"):
+        connection = sqlite3.connect(f"{address}?{way}", uri=True, timeout=10)
+        try:
+            connection.execute("SELECT 1 FROM queries LIMIT 1")
+            return connection
+        except sqlite3.OperationalError as problem:
+            connection.close()   # Tidy up before trying the other way.
+            last_problem = problem
+    raise last_problem
 
 
 def read_lookups(database_path: Path, since: int) -> List[Lookup]:
@@ -184,7 +186,10 @@ def read_lookups(database_path: Path, since: int) -> List[Lookup]:
         ).fetchall()
     finally:
         connection.close()
-    return [Lookup(when=row[0], device=row[1], name=(row[2] or "").lower().rstrip("."),
+    # The site names in the diary were chosen by whichever device asked,
+    # so each one is cleaned of hidden control characters as it is read.
+    return [Lookup(when=row[0], device=common.clean_text(row[1], 64),
+                   name=common.clean_text((row[2] or "").lower().rstrip("."), 253),
                    blocked=row[3] in BLOCKED_STATUSES) for row in rows]
 
 
@@ -319,7 +324,7 @@ def summarise(lookups: List[Lookup], baseline_by_address: Dict[str, dict], known
     summaries = []
     for address, device_lookups in sorted(by_device.items()):
         record = baseline_by_address.get(address, {})
-        label = record.get("label") or record.get("hostname") or "(not in your inventory)"
+        label = common.clean_text(record.get("label") or record.get("hostname") or "(not in your inventory)")
         # We remember sites per hardware address (MAC) when we know it,
         # because a device's IP address can change from week to week.
         identity = record.get("mac", address)
@@ -389,7 +394,7 @@ def find_silent_devices(summaries: List[DeviceSummary], baseline_by_address: Dic
     silent = []
     for address, record in sorted(baseline_by_address.items()):
         if address and address not in heard_from:
-            silent.append(f"{address} {record.get('label') or record.get('hostname') or ''}".strip())
+            silent.append(common.clean_text(f"{address} {record.get('label') or record.get('hostname') or ''}"))
     return silent
 
 

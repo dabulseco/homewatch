@@ -28,7 +28,13 @@ Be clear about what that means: while --serve is running, the Pi has
 one extra open door (port 8484). HomeWatch keeps that door as small
 as it can:
     - it answers only devices with private home addresses;
+    - it answers only when the browser asked for this computer by its
+      own address or name (this stops a web page somewhere else from
+      reading your dashboard through your browser, a trick known as
+      "DNS rebinding");
     - it hands out only this one page, read-only: no files, no settings;
+    - it tells the browser to run no scripts, load nothing from anywhere
+      else, and never show the page inside another page;
     - it stops when you press Ctrl+C.
 There is no password, so anyone on your home network can read the page
 while it is being served. Stop it when you have finished reading.
@@ -38,6 +44,7 @@ import argparse
 import html
 import http.server
 import json
+import socket
 from datetime import datetime
 from typing import List
 
@@ -46,6 +53,14 @@ from homewatch import common, defend, watch
 
 DASHBOARD_FILE = "dashboard.html"
 DEFAULT_PORT = 8484
+
+# Instructions to the browser, sent with the page AND written inside it:
+#   default-src 'none'         load nothing: no scripts, pictures, fonts or frames
+#   style-src 'unsafe-inline'  ...except the page's own built-in appearance rules
+#   base-uri / form-action     the page may not redirect its links or submit forms
+# So even if some odd device name slipped past the `safe` function below,
+# the browser would still refuse to run it as a script.
+PAGE_RULES = "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
 
 # The page's appearance. Colours for the three levels, a readable width,
 # and tables that scroll sideways on a phone instead of breaking the page.
@@ -73,10 +88,11 @@ def safe(value) -> str:
     Make any piece of text safe to place in a web page.
 
     Device names and site names come from the network, so they are not
-    trusted. html.escape turns characters like < and > into harmless
-    text, so a device calling itself "<script>..." cannot run anything.
+    trusted. First common.clean_text removes hidden control characters;
+    then html.escape turns characters like < and > into harmless text,
+    so a device calling itself "<script>..." cannot run anything.
     """
-    return html.escape(str(value if value is not None else ""))
+    return html.escape(common.clean_text(value, limit=600))
 
 
 def table(headings: List[str], rows: List[List[str]], empty_message: str) -> str:
@@ -134,6 +150,7 @@ def build_page() -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{PAGE_RULES}">
 <title>HomeWatch dashboard</title><style>{PAGE_STYLE}</style></head><body>
 <h1>HomeWatch dashboard</h1>
 <p class="muted">Page written {safe(datetime.now().strftime("%Y-%m-%d %H:%M"))}.
@@ -169,11 +186,29 @@ def write_page() -> str:
     return page
 
 
+def names_for_this_computer(my_address: str, port: int) -> set:
+    """
+    The names a browser may properly use to reach the served dashboard:
+    this computer's address, and its own name with or without ".local"
+    (for example "raspberrypi.local"), each with the port number.
+    All in lower case.
+    """
+    hosts = {my_address, "localhost", "127.0.0.1"}
+    own_name = socket.gethostname().lower().strip(".")
+    if own_name:
+        hosts.update({own_name, own_name.split(".")[0], own_name.split(".")[0] + ".local"})
+    return {f"{host}:{port}" for host in hosts} | (hosts if port == 80 else set())
+
+
 class OnePageHandler(http.server.BaseHTTPRequestHandler):
     """
     A deliberately tiny web server: it answers ONE address ("/") with
     the dashboard, rebuilt fresh each time, and refuses everything else.
     """
+
+    # Give up on a visitor who connects and then says nothing for 10 seconds,
+    # so one stuck connection cannot tie the server up.
+    timeout = 10
 
     def do_GET(self):
         visitor = self.client_address[0]
@@ -181,7 +216,16 @@ class OnePageHandler(http.server.BaseHTTPRequestHandler):
         if not (common.is_private_home_address(visitor) or visitor == "127.0.0.1"):
             self.send_error(403, "HomeWatch only answers devices on your home network.")
             return
-        # Rule 2: only the dashboard itself. No other files, ever.
+        # Rule 2: the browser must have asked for THIS computer, by its own
+        # address or name. Every browser states, in a line called "Host",
+        # which name it thinks it is talking to. A hostile web page can
+        # trick a browser into sending its requests here under another
+        # name ("DNS rebinding"); refusing unknown names defeats that.
+        asked_for = (self.headers.get("Host") or "").strip().lower()
+        if asked_for not in getattr(self.server, "allowed_hosts", set()):
+            self.send_error(403, "Open the dashboard at the address HomeWatch printed when it started.")
+            return
+        # Rule 3: only the dashboard itself. No other files, ever.
         if self.path not in ("/", "/index.html"):
             self.send_error(404, "HomeWatch serves only its dashboard.")
             return
@@ -190,12 +234,32 @@ class OnePageHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))
         self.send_header("Cache-Control", "no-store")
+        # Instructions to the browser (see PAGE_RULES above), plus:
+        self.send_header("Content-Security-Policy", PAGE_RULES + "; frame-ancestors 'none'")
+        self.send_header("X-Frame-Options", "DENY")            # Never show this page inside another page.
+        self.send_header("X-Content-Type-Options", "nosniff")  # Treat it as exactly what we say it is.
+        self.send_header("Referrer-Policy", "no-referrer")     # Don't tell other sites this address.
         self.end_headers()
         self.wfile.write(page)
 
+    def log_request(self, code="-", size="-"):
+        """Print one short line per visit, so you can see who looked and who was turned away."""
+        outcome = "read the dashboard" if str(getattr(code, "value", code)) == "200" else "was refused"
+        print(f"  {self.client_address[0]} {outcome}")
+
     def log_message(self, format, *args):
-        """Print one short line per visit, so you can see who looked."""
-        print(f"  {self.client_address[0]} read the dashboard")
+        """Say nothing more: the one line above is enough."""
+
+
+def make_server(my_address: str, port: int) -> http.server.ThreadingHTTPServer:
+    """
+    Build the server (without starting it). "Threading" means each visitor
+    is handled separately, so a slow or stuck visitor cannot block the next.
+    """
+    server = http.server.ThreadingHTTPServer((my_address, port), OnePageHandler)
+    server.daemon_threads = True   # Don't let an unfinished visit keep the program alive after Ctrl+C.
+    server.allowed_hosts = names_for_this_computer(my_address, server.server_address[1])
+    return server
 
 
 def serve(port: int) -> None:
@@ -203,7 +267,7 @@ def serve(port: int) -> None:
     my_address = common.find_this_computers_address()
     if not common.is_private_home_address(my_address):
         raise SystemExit("This computer does not have a private home-network address, so HomeWatch will not serve the page.")
-    server = http.server.HTTPServer((my_address, port), OnePageHandler)
+    server = make_server(my_address, port)
     print(f"\nOpen this address in a browser on a device in your home:\n\n    http://{my_address}:{port}\n")
     print("Anyone on your home network can read the page while this runs. Press Ctrl+C to stop.")
     try:

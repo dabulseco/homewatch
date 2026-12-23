@@ -2,6 +2,38 @@
 
 All notable changes to HomeWatch. Dates are in year-month-day form.
 
+## 0.3.1 (2026-12-23) - security hardening after a code review
+
+A code review of version 0.3.0 recommended the changes below. From this version on, HomeWatch treats every answer from a device as possibly hostile (see "What HomeWatch assumes" in `SECURITY.md`).
+
+Security:
+
+- **Redirects are refused.** Every web request now goes through one function, `common.open_web_address`, which follows no redirect and (for anything inside the home) uses no proxy. Before, a device could answer the web-title request with a redirect and make the computer contact any address, including one on the internet. A device's page may still point to another page on the same device (a login page); a redirect anywhere else is shown as a clue and not followed. Applies to `identify`, `router_check` and `explain`.
+- **Phone alerts:** a redirected alert is no longer reported as sent. Nothing is sent to the second address, and HomeWatch says the alert failed.
+- **Malformed name-service answers are skipped.** A cut-off or nonsense reply to the "what is your name?" question could stop `identify` with an error. Replies are now checked at every step, only the device that was asked is listened to, and names no real device could have are refused.
+- **A slow answer cannot hold up a scan.** Reading a device's web page now has an overall time limit of 10 seconds. Before, a device answering one byte at a time could keep `identify` waiting indefinitely.
+- **Hidden control characters are removed** from every name, page title, site name and AI-helper answer before it is shown or saved (`common.clean_text`). Before, a device could put terminal control codes into its page title.
+- **Dashboard `--serve`:** answers only when the browser asked for the computer by its own address or name (this defeats "DNS rebinding"); tells the browser to run no scripts and load nothing else; handles visitors separately, with a time limit.
+- **Spreadsheet file:** a device name beginning with `=`, `+`, `-` or `@` is saved as plain text, so a spreadsheet program cannot run it as a formula.
+- **The `data` folder is private** to your account on Mac, Linux and the Raspberry Pi.
+- **AI helper:** the report is marked off as information, not instructions, and the helper's answer is cleaned. The on-screen caution now says that device names can be written to mislead it.
+
+Fixes:
+
+- An IPv6 network now gets a plain message, not a Python error.
+- An item marked "done" in the same minute as its report no longer comes straight back.
+- With `router_check --no-questions`, UPnP found switched on now reaches the to-do list.
+- The router is found on Linux systems that have only the older `route -n` command.
+- The `watch --schedule` line now works when HomeWatch lives in a folder whose name contains a space.
+- Pi-hole's database is closed properly when it cannot be read; name lookups share a few helper threads.
+
+Housekeeping:
+
+- `tools/checksums.py` checks a copy against `SHA256SUMS` on Mac, Windows and Linux; the automatic tests now run it, so the list cannot go stale. `.gitattributes` keeps line endings the same everywhere, so the checksums also match after a `git clone` on Windows.
+- The test workflow names its building blocks by exact commit, and Dependabot proposes updates to them.
+- 48 more self-checks (116 in all), in which pretend devices misbehave. None touches a real network.
+- These changes have been tested with pretend devices only, not yet on a real home network.
+
 ## 0.3.0 (2026-12-22) - router check, for expert review
 
 - `router_check`: finds the router; checks it for the 12 risky ports; asks its UPnP service one question (a single SSDP M-SEARCH for an Internet Gateway Device, sent only to the router); lists the DNS servers this computer uses and explains each; then asks the owner about the ten router settings from Chapter 5. Never logs in, never asks for a password, changes nothing.

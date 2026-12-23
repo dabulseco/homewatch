@@ -181,7 +181,8 @@ def load_targets_from_baseline() -> List[tuple]:
         baseline = json.load(handle)
     targets = []
     for record in baseline.values():
-        name = record.get("label") or record.get("hostname") or record.get("maker", "")
+        # Cleaned here too, in case the baseline was saved by an older version.
+        name = common.clean_text(record.get("label") or record.get("hostname") or record.get("maker", ""))
         targets.append((record["ip"], name))
     return targets
 

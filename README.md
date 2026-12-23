@@ -134,12 +134,13 @@ Everything is saved in the `data` folder:
 
 You shouldn't have to take any security tool on trust. HomeWatch is built to be checked:
 
-- **Small and commented.** About 3,500 lines, roughly half of them plain-English explanation.
+- **Small and commented.** About 3,900 lines, more than a third of them plain-English explanation.
 - **No downloads.** It uses only Python's built-in libraries.
 - **Nothing leaves your home by default.** The only tool that can send anything outside is `watch`, and only if you turn on phone alerts yourself.
+- **It does not trust what devices tell it.** A device can answer HomeWatch's questions with anything. HomeWatch refuses to be redirected to another address, ignores malformed answers, and strips hidden control characters from every name before showing or saving it. [`SECURITY.md`](SECURITY.md) lists these assumptions.
 - **Every network action is documented.** [`docs/WHAT_HOMEWATCH_SENDS.md`](docs/WHAT_HOMEWATCH_SENDS.md) lists everything HomeWatch sends and where, with commands to confirm it yourself.
-- **Checksums.** [`SHA256SUMS`](SHA256SUMS) lets you confirm your copy matches the published one (see [`SECURITY.md`](SECURITY.md)).
-- **Tested automatically** on Mac, Windows and Linux on every change.
+- **Checksums.** `python3 tools/checksums.py` confirms your copy matches the published list in [`SHA256SUMS`](SHA256SUMS), and each release's checksum is also printed in the book (see [`SECURITY.md`](SECURITY.md)).
+- **Tested automatically** on Mac, Windows and Linux on every change, including tests in which a pretend device misbehaves.
 
 Only this repository and the book's website are official sources of HomeWatch.
 
@@ -175,10 +176,13 @@ homewatch/
 │   ├── dashboard.py     Chapter 13: everything on one page
 │   └── explain.py       Chapter 13: optional local AI helper
 ├── examples/            sample quiet_devices.txt, watchlist.txt, alert_settings.json
+├── tools/
+│   └── checksums.py     check your copy against SHA256SUMS
 ├── tests/
 │   ├── test_homewatch.py
 │   ├── test_part3.py
-│   └── test_router_check.py
+│   ├── test_router_check.py
+│   └── test_hardening.py   pretend devices that misbehave
 └── data/                created on first run; your results (never committed)
 ```
 

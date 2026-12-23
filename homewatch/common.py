@@ -3,7 +3,7 @@ common.py - Shared helpers and safety rules for the HomeWatch toolkit.
 
 WHAT THIS FILE DOES
 -------------------
-Every HomeWatch tool imports this file. It holds three kinds of things:
+Every HomeWatch tool imports this file. It holds four kinds of things:
 
 1. SAFETY RULES. HomeWatch only ever looks at *private* home-network
    addresses (the kind your router hands out, such as 192.168.1.25).
@@ -15,7 +15,16 @@ Every HomeWatch tool imports this file. It holds three kinds of things:
    network?" and "is this address allowed?".
 
 3. FILE LOCATIONS. Where results are saved (a folder called "data"
-   next to the tools).
+   next to the tools), kept private to your account on this computer.
+
+4. TWO GUARDS FOR ANYTHING A DEVICE SAYS. Devices on your network are
+   not all trustworthy; that is the reason this toolkit exists. So:
+     - clean_text() strips hidden control characters out of any name,
+       page title or other text a device supplied, before HomeWatch
+       shows it or saves it.
+     - open_web_address() fetches a web address WITHOUT following a
+       redirect and (by default) without using a proxy, so a device
+       cannot bounce HomeWatch to an address you never chose.
 
 WHY THE SAFETY RULES MATTER
 ---------------------------
@@ -30,7 +39,12 @@ extra needs to be installed.
 """
 
 import ipaddress   # Built-in: understands IP addresses and networks.
+import os          # Built-in: file permissions.
 import socket      # Built-in: low-level network connections.
+import ssl         # Built-in: encrypted (https) connections.
+import threading   # Built-in: lets one task run while another keeps time.
+import unicodedata  # Built-in: knows what kind of character each character is.
+import urllib.request  # Built-in: fetches web addresses.
 from pathlib import Path  # Built-in: handles file and folder paths.
 
 
@@ -46,9 +60,175 @@ DATA_FOLDER = PROJECT_FOLDER / "data"
 
 
 def ensure_data_folder() -> Path:
-    """Create the 'data' folder if it does not exist yet, and return it."""
+    """
+    Create the 'data' folder if it does not exist yet, and return it.
+
+    The folder holds a map of your home (device names, addresses, your
+    alert address), so it is made private: only your own account on this
+    computer may open it. "0o700" is the standard code for "the owner may
+    read, write and enter; nobody else may do anything". On Windows this
+    setting has no effect: there, keep HomeWatch inside your own user
+    folder, which Windows already keeps private to your account.
+    """
     DATA_FOLDER.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(DATA_FOLDER, 0o700)
+    except OSError:
+        pass  # Some file systems (a USB stick, a network drive) have no such setting.
     return DATA_FOLDER
+
+
+# ---------------------------------------------------------------------------
+# Guard 1: clean any text a device supplied
+# ---------------------------------------------------------------------------
+
+def clean_text(value, limit: int = 200, keep_line_breaks: bool = False) -> str:
+    """
+    Make text that came from a device safe to show and to save.
+
+    A device chooses its own name, its web page's title and the names it
+    looks up. A hostile device could hide "control characters" in them:
+    invisible codes that can clear your terminal window, recolour text,
+    or make a line read differently from what was really sent. This
+    function removes every such character and keeps the visible text.
+
+    - `limit` cuts very long text (no real device name needs 200 characters).
+    - `keep_line_breaks=True` keeps new lines and tabs, for longer text
+      such as the AI helper's summary.
+
+    Example:
+        clean_text("Living Room TV" + chr(27) + "[2J")  ->  "Living Room TV [2J"
+        (chr(27) is the invisible "escape" code; "[2J" after it means
+        "clear the screen". With the code gone, the rest is harmless text.)
+    """
+    text = "" if value is None else str(value)
+    if text.isprintable():
+        # The usual case: nothing hidden in it. (Python's isprintable() is
+        # False if even one control or invisible character is present.)
+        return (text if keep_line_breaks else " ".join(text.split()))[:limit]
+    kept = []
+    for character in text:
+        if keep_line_breaks and character in "\n\t":
+            kept.append(character)
+        elif unicodedata.category(character).startswith("C"):
+            # Category "C" covers control codes, invisible formatting marks
+            # (including the ones that reverse the direction of text) and
+            # characters with no meaning. Replace each with a space.
+            kept.append(" ")
+        else:
+            kept.append(character)
+    cleaned = "".join(kept)
+    if not keep_line_breaks:
+        cleaned = " ".join(cleaned.split())  # Tidy runs of spaces into one.
+    return cleaned[:limit]
+
+
+# Spreadsheet programs treat a cell that starts with one of these characters
+# as a FORMULA to run, not as text to show.
+FORMULA_STARTERS = ("=", "+", "-", "@")
+
+
+def spreadsheet_safe(value) -> str:
+    """
+    Make one value safe to save in a CSV file that will be opened in a
+    spreadsheet program (Excel, Numbers, Google Sheets).
+
+    A device could name itself something like  =HYPERLINK("http://...")
+    and a spreadsheet would treat that as a formula. Putting a single
+    quote in front tells every spreadsheet program "this is plain text".
+
+    Example:
+        spreadsheet_safe("=SUM(A1)")   ->  "'=SUM(A1)"
+        spreadsheet_safe("epson.lan")  ->  "epson.lan"   (unchanged)
+    """
+    text = clean_text(value, limit=500)
+    return "'" + text if text.startswith(FORMULA_STARTERS) else text
+
+
+def undo_spreadsheet_safe(text: str) -> str:
+    """Take off the quote that spreadsheet_safe() added, when reading a CSV back."""
+    return text[1:] if text.startswith("'") and text[1:].startswith(FORMULA_STARTERS) else text
+
+
+# ---------------------------------------------------------------------------
+# Guard 2: fetch a web address without being sent somewhere else
+# ---------------------------------------------------------------------------
+
+class RedirectRefused(OSError):
+    """
+    Raised when a web address answers "go to this other address instead".
+    HomeWatch never follows such a redirect by itself. `target` holds the
+    address it was told to go to, so the caller can decide what to do.
+    """
+
+    def __init__(self, code: int, target: str):
+        super().__init__(f"the address answered with a redirect ({code}) to {clean_text(target)}")
+        self.code = code
+        self.target = target
+
+
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Tells Python's web library to stop, instead of following a redirect."""
+
+    def redirect_request(self, request, response, code, message, headers, new_address):
+        response.close()
+        raise RedirectRefused(code, new_address)
+
+
+def open_web_address(request, timeout: float, use_proxy: bool = False, check_certificate: bool = True):
+    """
+    Open one web address and return the response, with two safety rules
+    that Python's ordinary urlopen() does not apply:
+
+    1. NO REDIRECTS. If the address answers "go somewhere else", this
+       raises RedirectRefused. Without this rule, a device in your home
+       could answer a harmless question with "ask this internet address
+       instead", and your computer would obey.
+
+    2. NO PROXY, unless `use_proxy=True`. A proxy is a middleman that some
+       computers are set up to send web traffic through. Questions to
+       devices in your home, or to a program on this computer, must go
+       straight there, never via a middleman. Only the optional phone
+       alert, which is meant to leave your home, may use one.
+
+    `request` is a web address or a urllib Request. `check_certificate=False`
+    is for home devices, which use self-made certificates; use it only to
+    read a page, never to send anything private.
+    """
+    handlers = [_RefuseRedirects()]
+    if not use_proxy:
+        handlers.append(urllib.request.ProxyHandler({}))  # {} means "no proxy at all".
+    if not check_certificate:
+        handlers.append(urllib.request.HTTPSHandler(context=ssl._create_unverified_context()))
+    return urllib.request.build_opener(*handlers).open(request, timeout=timeout)
+
+
+def give_up_after(seconds: float, task, otherwise):
+    """
+    Run `task()` and return its result, but wait no longer than `seconds`.
+    If it has not finished by then (or it fails), return `otherwise`.
+
+    WHY: Python's ordinary time limit on a network request applies to each
+    small step, not to the whole request. A hostile device could answer
+    one byte at a time, never quite slow enough to trip that limit, and
+    keep HomeWatch waiting for hours. This puts a limit on the whole job.
+
+    The task runs on a helper thread. If we give up on it, the helper is
+    simply left behind (it is marked "daemon", which means it cannot keep
+    the program alive) and HomeWatch moves on to the next device.
+    """
+    result = [otherwise]
+
+    def work():
+        try:
+            result[0] = task()
+        except Exception:
+            pass  # A failed task counts the same as one that found nothing.
+
+    helper = threading.Thread(target=work, daemon=True)
+    helper.start()
+    helper.join(seconds)
+    return result[0]
 
 
 # ---------------------------------------------------------------------------
@@ -100,6 +280,14 @@ def check_network_is_safe_to_scan(network_text: str) -> ipaddress.IPv4Network:
         raise ValueError(
             f"'{network_text}' is not a valid network. "
             "Write it like 192.168.1.0/24."
+        )
+
+    # HomeWatch works with the common "IPv4" addresses (four numbers with
+    # dots). The newer, longer "IPv6" addresses are not supported.
+    if network.version != 4:
+        raise ValueError(
+            f"'{network_text}' is an IPv6 network. HomeWatch only scans the "
+            "ordinary kind, written like 192.168.1.0/24."
         )
 
     # Rule 1: the whole network must sit inside one of the private ranges.

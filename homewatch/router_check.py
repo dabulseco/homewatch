@@ -56,7 +56,7 @@ import subprocess
 from dataclasses import dataclass, asdict, field
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List
 
 from homewatch import common, identify, port_audit
 
@@ -72,19 +72,23 @@ def parse_default_route(text: str) -> str:
 
     Each system words it differently:
         macOS:    "    gateway: 192.168.1.1"
-        Linux:    "default via 192.168.1.1 dev wlan0 ..."
+        Linux:    "default via 192.168.1.1 dev wlan0 ..."            (the `ip route` command)
+        Linux:    "0.0.0.0         192.168.1.1     0.0.0.0         UG ..."  (the older `route -n`)
         Windows:  "          0.0.0.0          0.0.0.0      192.168.1.1    192.168.1.23     25"
 
     Returns "" if no address is found.
     """
     patterns = [
         r"gateway:\s*(\d+\.\d+\.\d+\.\d+)",                    # macOS
-        r"default via (\d+\.\d+\.\d+\.\d+)",                   # Linux
+        r"default via (\d+\.\d+\.\d+\.\d+)",                   # Linux, `ip route`
+        # Linux, `route -n`: destination 0.0.0.0, then the router, then mask 0.0.0.0.
+        r"^\s*0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)\s+0\.0\.0\.0\s",
         r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d+\.\d+\.\d+\.\d+)",  # Windows
     ]
     for pattern in patterns:
         match = re.search(pattern, text, flags=re.MULTILINE)
-        if match:
+        # "0.0.0.0" in the router's place means "no router on this line".
+        if match and match.group(1) != "0.0.0.0":
             return match.group(1)
     return ""
 
@@ -176,7 +180,8 @@ def ask_about_upnp(router: str, wait_seconds: float = 3.0, port: int = 1900) -> 
         if sender[0] != router:
             return UPNP_NO_ANSWER, ""   # Something else answered; not our router.
         headers = parse_upnp_reply(reply.decode("utf-8", errors="replace"))
-        return UPNP_ON, headers.get("server", "")[:80]
+        # The description comes from the router, so clean it before use.
+        return UPNP_ON, common.clean_text(headers.get("server", ""), 80)
     except (socket.timeout, OSError):
         return UPNP_NO_ANSWER, ""
     finally:
@@ -392,6 +397,7 @@ class RouterReport:
     """Everything one run of router_check found."""
     router: str
     page_title: str = ""
+    page_sent_elsewhere: str = ""                          # Set if the settings page pointed to another address.
     doors: List[dict] = field(default_factory=list)        # Open doors, as in the port audit.
     upnp: str = UPNP_NO_ANSWER
     upnp_detail: str = ""
@@ -408,10 +414,13 @@ def automatic_checks(router: str) -> RouterReport:
     report = RouterReport(router=router)
     report.doors = [asdict(finding) for finding in port_audit.audit_device(router, "your router")]
     open_ports = {door["port"] for door in report.doors}
+    # Read the settings page's title. If the page answers "go to another
+    # address", HomeWatch does not go there (see identify.read_front_page);
+    # it only notes the address it was pointed to.
     if 80 in open_ports:
-        report.page_title = identify.read_web_title(router, 80)
+        report.page_title, report.page_sent_elsewhere = identify.read_front_page(router, 80)
     elif 443 in open_ports:
-        report.page_title = identify.read_web_title(router, 443, use_https=True)
+        report.page_title, report.page_sent_elsewhere = identify.read_front_page(router, 443, use_https=True)
     report.upnp, report.upnp_detail = ask_about_upnp(router)
     for server in find_dns_servers():
         level, meaning = judge_dns_server(server, router)
@@ -440,6 +449,11 @@ def build_todo(report: RouterReport) -> List[dict]:
                                    "If it matches, accept this item. If it does not, follow 'If the router is the problem' in Chapter 14."]})
     for question in QUESTIONS:
         answer = report.answers.get(question.key)
+        # If the router's UPnP service answered, UPnP is ON whatever was (or
+        # was not) answered. This matters with --no-questions, where no
+        # question is asked at all: the finding must still reach the list.
+        if question.key == "upnp" and report.upnp == UPNP_ON:
+            answer = NO
         if answer in (NO, DONT_KNOW):
             # "no" -> the instruction itself; "don't know" -> the question, to go and find out.
             title = question.fix if answer == NO else "find out - " + question.ask.lstrip("0123456789. ")
@@ -461,6 +475,10 @@ def write_report(report: RouterReport, stamp: str) -> Path:
 
     lines = [f"# HomeWatch router check, {stamp}", "",
              f"Router: {report.router}" + (f" (its settings page calls itself: {report.page_title})" if report.page_title else ""), "",
+             *([f"The router's settings page sends visitors on to {report.page_sent_elsewhere}. HomeWatch did not "
+                "follow. This is normal when the name is the maker's own set-up address; if you do not "
+                "recognise it, look it up before you type a password there.", ""]
+               if report.page_sent_elsewhere else []),
              "## What HomeWatch could see for itself", "",
              "### Open doors on the router", ""]
     lines += [f"- **[{d['level']}] Port {d['port']} ({d['door_name']}).** {d['meaning']} {d['advice']}"
@@ -506,6 +524,8 @@ def main() -> None:
         raise SystemExit(f"\n{problem}\nUse --router to give your router's address.")
 
     print(f"  Open doors: {len(report.doors)} of {len(port_audit.DOORS_TO_CHECK)} checked.")
+    if report.page_sent_elsewhere:
+        print(f"  Its settings page points to {report.page_sent_elsewhere} (HomeWatch did not follow).")
     print(f"  UPnP: {'ON - the router answered' if report.upnp == UPNP_ON else 'no answer (probably off; not proof)'}")
     for server in report.dns_servers:
         print(f"  DNS server {server['address']}: {server['meaning']}")

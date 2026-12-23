@@ -1,0 +1,15 @@
+# Dependabot is GitHub's free robot for keeping building blocks up to date.
+#
+# HomeWatch itself uses nothing but Python's built-in library, so there is
+# nothing of that kind to update. The one outside ingredient is the pair of
+# "actions" used by the automatic tests (.github/workflows/tests.yml), which
+# are pinned to exact commits. Once a week Dependabot checks for newer
+# versions and, if there is one, opens a pull request for the maintainer to
+# review. It never changes anything by itself.
+
+version: 2
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"

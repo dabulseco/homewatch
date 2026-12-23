@@ -99,6 +99,15 @@ def todo_from_open_doors() -> List[TodoItem]:
     return items
 
 
+def read_cell(text: str) -> str:
+    """
+    Read one cell from an inventory CSV: take off the quote that protects
+    spreadsheets (see common.spreadsheet_safe) and clean the text, in case
+    the file was saved by an older version of HomeWatch.
+    """
+    return common.clean_text(common.undo_spreadsheet_safe(text or ""))
+
+
 def todo_from_new_devices() -> List[TodoItem]:
     """
     Turn 'NEW' rows in the latest inventory into to-do items.
@@ -119,7 +128,7 @@ def todo_from_new_devices() -> List[TodoItem]:
             items.append(TodoItem(
                 key=f"new|{row['mac']}",
                 level="MEDIUM",
-                title=f"Unrecognised device {row['ip']} ({row['hostname'] or 'no name'})",
+                title=f"Unrecognised device {row['ip']} ({read_cell(row['hostname']) or 'no name'})",
                 why="A device joined your network that is not in your baseline of known devices.",
                 steps=[
                     f"Find out what it is:  python3 -m homewatch.identify --target {row['ip']}  (Chapter 10).",
@@ -180,8 +189,12 @@ def load_actions() -> Dict[str, dict]:
 
 def save_action(actions: Dict[str, dict], item: TodoItem, status: str) -> None:
     """Remember what you decided about one item."""
+    # The time is saved exactly (to a fraction of a second), because
+    # is_settled() below compares it with the exact time each report was
+    # written. Rounding it to the minute once made an item marked "done"
+    # in the same minute as its report come straight back.
     actions[item.key] = {"status": status, "title": item.title,
-                         "when": datetime.now().isoformat(timespec="minutes")}
+                         "when": datetime.now().isoformat()}
     path = common.ensure_data_folder() / ACTIONS_FILE
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(actions, handle, indent=2, sort_keys=True)
@@ -308,11 +321,14 @@ RECHECK_MEANING = {
 # ---------------------------------------------------------------------------
 
 def show_item(number: int, total: int, item: TodoItem) -> None:
-    """Print one to-do item."""
-    print(f"\n[{number} of {total}]  [{item.level}]  {item.title}")
-    print(f"  Why it matters: {item.why}")
+    """
+    Print one to-do item. Titles and reasons can contain names that
+    devices chose, so each line is cleaned before it reaches the screen.
+    """
+    print(f"\n[{number} of {total}]  [{common.clean_text(item.level, 10)}]  {common.clean_text(item.title, 300)}")
+    print(f"  Why it matters: {common.clean_text(item.why, 600)}")
     for step_number, step in enumerate(item.steps, start=1):
-        print(f"  {step_number}. {step}")
+        print(f"  {step_number}. {common.clean_text(step, 600)}")
 
 
 def walk_through(items: List[TodoItem], ask=input) -> None:
@@ -322,6 +338,7 @@ def walk_through(items: List[TodoItem], ask=input) -> None:
         show_item(number, len(items), item)
         if item.sites:
             for site in item.sites:
+                site = common.clean_text(site, 253)
                 if ask(f"  Block {site} on your Pi-hole? (y/n) ").strip().lower() == "y":
                     block_site(site, ask)
         answer = ask("  [d]one   [a]ccept as it is   [l]ater   [q]uit : ").strip().lower()

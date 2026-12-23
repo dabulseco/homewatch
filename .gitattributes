@@ -1,0 +1,6 @@
+# Keep every text file's line endings the same on Mac, Windows and Linux.
+#
+# Without this, Git on Windows rewrites line endings when it downloads the
+# files, and the checksums in SHA256SUMS no longer match even though
+# nothing has really changed.
+* text=auto eol=lf

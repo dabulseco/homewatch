@@ -185,21 +185,30 @@ def read_arp_table() -> Dict[str, str]:
 # Step 4: names and makers
 # ---------------------------------------------------------------------------
 
+# Name lookups can be slow, so they run on a few helper threads that are
+# shared by the whole inventory (made on first use). Sharing them means a
+# large network cannot make HomeWatch start hundreds of threads at once.
+_LOOKUP_HELPERS = None
+
+
 def lookup_hostname(address: str, wait_seconds: float = 2.0) -> str:
     """
     Ask the network for the device's name (a "reverse DNS" lookup).
     Many home routers answer with the name the device gave itself.
     Gives up after `wait_seconds` and returns "" if there is no name.
+
+    The device chose the name, so it is cleaned of hidden control
+    characters before HomeWatch uses it (see common.clean_text).
     """
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    future = pool.submit(socket.gethostbyaddr, address)
+    global _LOOKUP_HELPERS
+    if _LOOKUP_HELPERS is None:
+        _LOOKUP_HELPERS = concurrent.futures.ThreadPoolExecutor(max_workers=8)
+    future = _LOOKUP_HELPERS.submit(socket.gethostbyaddr, address)
     try:
-        return future.result(timeout=wait_seconds)[0]
+        return common.clean_text(future.result(timeout=wait_seconds)[0], 253)
     except Exception:
+        future.cancel()  # Don't wait for a slow lookup; just move on.
         return ""
-    finally:
-        # Don't wait for a slow lookup to finish; just move on.
-        pool.shutdown(wait=False)
 
 
 def is_randomised_mac(mac: str) -> bool:
@@ -224,7 +233,7 @@ def lookup_maker(mac: str) -> str:
         return "private (randomised) address - often a phone, tablet or laptop"
     try:
         from mac_vendor_lookup import MacLookup  # Optional package.
-        return MacLookup().lookup(mac)
+        return common.clean_text(MacLookup().lookup(mac), 80)
     except ImportError:
         return "unknown (install mac-vendor-lookup to see makers)"
     except Exception:
@@ -270,13 +279,19 @@ def save_baseline(devices: List[Device], old_baseline: Dict[str, dict]) -> None:
 
 
 def save_inventory_csv(devices: List[Device], stamp: str) -> None:
-    """Save today's list as a spreadsheet-friendly CSV file."""
+    """
+    Save today's list as a spreadsheet-friendly CSV file.
+
+    Every cell goes through common.spreadsheet_safe(), so a device that
+    names itself like a spreadsheet formula is saved as plain text.
+    """
     path = common.ensure_data_folder() / f"inventory_{stamp}.csv"
     with open(path, "w", newline="", encoding="utf-8") as handle:
         writer = csv.writer(handle)
         writer.writerow(["ip", "mac", "hostname", "maker", "label", "notes"])
         for d in devices:
-            writer.writerow([d.ip, d.mac, d.hostname, d.maker, d.label, " | ".join(d.notes)])
+            row = [d.ip, d.mac, d.hostname, d.maker, d.label, " | ".join(d.notes)]
+            writer.writerow([common.spreadsheet_safe(cell) for cell in row])
     print(f"Today's list saved to {path}")
 
 
@@ -310,7 +325,7 @@ def take_inventory(network_text: Optional[str] = None) -> List[Device]:
     if my_address in addresses_in_network and my_address not in arp_table:
         devices.append(Device(
             ip=my_address, mac=this_computers_mac(),
-            hostname=socket.gethostname(),
+            hostname=common.clean_text(socket.gethostname(), 253),
             maker="this computer (the one running HomeWatch)",
             first_seen=now, last_seen=now,
         ))

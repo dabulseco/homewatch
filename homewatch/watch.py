@@ -47,7 +47,9 @@ so it is strict about it:
     - the address must be encrypted (https), unless it is a server
       inside your own home;
     - by default the message holds only counts ("1 new device"), never
-      addresses or names. Set "include_details" to true to change that.
+      addresses or names. Set "include_details" to true to change that;
+    - if the address answers "send it somewhere else instead" (a
+      redirect), HomeWatch does not, and tells you the alert failed.
 
 IT IS READ-ONLY on your devices: the checks are the same ones you have
 already run by hand in Chapters 10 to 12.
@@ -55,11 +57,12 @@ already run by hand in Chapters 10 to 12.
 
 import argparse
 import json
+import shlex
 import sys
 import urllib.parse
 import urllib.request
 from datetime import datetime
-from typing import Dict, List
+from typing import List
 
 from homewatch import common, dns_watch, inventory, port_audit, router_check
 
@@ -75,9 +78,15 @@ ALERT_SETTINGS_FILE = "alert_settings.json"  # Optional: where to push alerts.
 # ---------------------------------------------------------------------------
 
 def record_alert(level: str, title: str, detail: str) -> dict:
-    """Write one alert to the alerts file and return it."""
-    alert = {"when": datetime.now().isoformat(timespec="minutes"),
-             "level": level, "title": title, "detail": detail}
+    """
+    Write one alert to the alerts file and return it.
+
+    Alert text often includes a device's name, which the device chose,
+    so it is cleaned of hidden control characters here: every alert
+    passes through this one function before it is saved, shown or sent.
+    """
+    alert = {"when": datetime.now().isoformat(timespec="minutes"), "level": common.clean_text(level, 10),
+             "title": common.clean_text(title, 200), "detail": common.clean_text(detail, 600)}
     path = common.ensure_data_folder() / ALERTS_FILE
     with open(path, "a", encoding="utf-8") as handle:
         handle.write(json.dumps(alert) + "\n")
@@ -148,9 +157,16 @@ def send_push(alerts: List[dict]) -> bool:
         message = build_push_message(alerts, bool(settings.get("include_details")))
         request = urllib.request.Request(address, data=message.encode("utf-8"), method="POST",
                                          headers={"Title": "HomeWatch"})
-        with urllib.request.urlopen(request, timeout=10):
+        # use_proxy=True: this is the one message meant to leave your home, so
+        # it may use this computer's normal route to the internet. A redirect
+        # is still refused: the alert goes to the address you chose or nowhere.
+        with common.open_web_address(request, timeout=10, use_proxy=True):
             pass
         return True
+    except common.RedirectRefused as problem:
+        print(f"Could not send the phone alert: {problem}. HomeWatch does not follow redirects, "
+              "so nothing was sent there. Check the address in data/alert_settings.json.")
+        return False
     except (ValueError, OSError) as problem:
         # A failed phone alert must never stop the checks. Say so and carry on.
         print(f"Could not send the phone alert: {problem}")
@@ -194,9 +210,15 @@ def schedule_line() -> str:
     Build the line that tells the Pi's built-in scheduler ("cron") to run
     the checks every day at 03:17. (An odd minute, so it doesn't collide
     with the many jobs that run on the hour.)
+
+    shlex.quote() wraps a path in quotes when it contains a space or any
+    other character the scheduler would otherwise misread, so the line
+    still works if HomeWatch lives in a folder such as "My Projects".
     """
-    return (f"17 3 * * * cd {common.PROJECT_FOLDER} && {sys.executable} -m homewatch.watch "
-            f">> {common.DATA_FOLDER / 'watch.log'} 2>&1")
+    folder = shlex.quote(str(common.PROJECT_FOLDER))
+    python = shlex.quote(sys.executable)
+    log = shlex.quote(str(common.DATA_FOLDER / "watch.log"))
+    return f"17 3 * * * cd {folder} && {python} -m homewatch.watch >> {log} 2>&1"
 
 
 # ---------------------------------------------------------------------------
@@ -332,6 +354,8 @@ def main() -> None:
         print(f"\nTest alert written to {common.DATA_FOLDER / ALERTS_FILE}")
         if send_push([alert]):
             print("And pushed to your phone.")
+        elif load_alert_settings().get("push_address"):
+            print("Phone alerts are on, but this one could not be sent (see the reason above).")
         else:
             print("Phone alerts are off (no data/alert_settings.json), so nothing left your home.")
     else:

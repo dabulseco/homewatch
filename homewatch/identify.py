@@ -31,6 +31,12 @@ Run inventory first, so HomeWatch has a list of your devices.
 IT IS READ-ONLY. It asks questions and reads answers. It never logs in,
 changes settings, or sends anything beyond a name query, a connection
 "knock", and a request for a web page's front page.
+
+IT DOES NOT TRUST THE ANSWERS. A device can answer with anything. So:
+  - every name and title is cleaned of hidden control characters;
+  - a malformed answer is ignored, it cannot stop the scan;
+  - if a device's web page says "go to this other address instead",
+    HomeWatch does not go (unless it is the same device), and tells you.
 """
 
 import argparse
@@ -38,12 +44,11 @@ import concurrent.futures
 import json
 import re
 import socket
-import ssl
 import struct
-import urllib.request
+import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List, Optional
+from typing import List
 
 from homewatch import common
 
@@ -146,14 +151,36 @@ def clues_from_name(name: str, source: str) -> List[Clue]:
 # The question and answer use the format of DNS, the internet's phone book,
 # so we build and read that format by hand below.
 
+class BadReply(ValueError):
+    """A device's answer did not follow the DNS format. We ignore such answers."""
+
+
+# Limits from the DNS standard (RFC 1035): each part of a name is at most
+# 63 bytes, and a whole name at most 253 characters.
+LONGEST_NAME_PART = 63
+LONGEST_NAME = 253
+
+# The most records HomeWatch will read from one answer. Real answers hold
+# a handful; the limit stops a device from keeping us busy.
+MOST_RECORDS = 50
+
+
 def build_dns_question(name: str, record_type: int) -> bytes:
     """
     Build a tiny DNS question asking for `name`.
     record_type 12 = "PTR" (what is the name for this address?)
     record_type 16 = "TXT" (tell me your extra details, such as model)
+
+    Raises ValueError if `name` could not be a real DNS name. (The second
+    question HomeWatch asks is built from the name a device gave us, so
+    this check matters: a device must not be able to hand us a name that
+    breaks the question.)
     """
+    parts = [part.encode("utf-8") for part in name.strip(".").split(".")]
+    if len(name) > LONGEST_NAME or any(not part or len(part) > LONGEST_NAME_PART for part in parts):
+        raise ValueError(f"'{common.clean_text(name, 60)}' is not a usable DNS name.")
     header = struct.pack("!HHHHHH", 0, 0, 1, 0, 0, 0)  # id, flags, 1 question, 0 answers...
-    labels = b"".join(bytes([len(part)]) + part.encode() for part in name.strip(".").split("."))
+    labels = b"".join(bytes([len(part)]) + part for part in parts)
     # 0x8001 = "class IN" plus a flag asking the device to answer us directly.
     return header + labels + b"\x00" + struct.pack("!HH", record_type, 0x8001)
 
@@ -163,28 +190,41 @@ def read_dns_name(packet: bytes, offset: int):
     Read a name such as "Dylans-iPad.local" from a DNS packet, starting at
     `offset`. DNS saves space by pointing back to names it already wrote,
     so this follows those pointers. Returns (name, offset after the name).
+
+    Raises BadReply if the packet ends early or a pointer leads nowhere.
     """
     parts = []
     jumped = False
     end_offset = offset
-    for _ in range(64):  # A safety limit against malformed packets.
+    for _ in range(64):  # A safety limit against pointers that go round in circles.
+        if offset >= len(packet):
+            raise BadReply("the name runs past the end of the answer")
         length = packet[offset]
         if length == 0:
             offset += 1
             break
         if length & 0xC0 == 0xC0:  # A pointer to a name written earlier.
+            if offset + 1 >= len(packet):
+                raise BadReply("a pointer is cut short")
             pointer = ((length & 0x3F) << 8) | packet[offset + 1]
+            if pointer >= len(packet):
+                raise BadReply("a pointer leads outside the answer")
             if not jumped:
                 end_offset = offset + 2
             jumped = True
             offset = pointer
             continue
+        if length > LONGEST_NAME_PART or offset + 1 + length > len(packet):
+            raise BadReply("a part of the name is too long for the answer")
         offset += 1
         parts.append(packet[offset:offset + length].decode("utf-8", errors="replace"))
         offset += length
+    else:
+        raise BadReply("the name never ends")
     if not jumped:
         end_offset = offset
-    return ".".join(parts), end_offset
+    # A device chose this name, so clean it before anyone sees it.
+    return common.clean_text(".".join(parts), LONGEST_NAME), end_offset
 
 
 def read_dns_answers(packet: bytes) -> List[tuple]:
@@ -192,44 +232,68 @@ def read_dns_answers(packet: bytes) -> List[tuple]:
     Read the answers out of a DNS reply.
     Returns a list of (record_type, value) pairs, where value is a name for
     PTR records and a list of "key=value" strings for TXT records.
+
+    If the reply is malformed, this returns whatever was read correctly
+    before the fault (often nothing). It never raises an error: a device
+    must not be able to stop HomeWatch by sending rubbish.
     """
-    if len(packet) < 12:
-        return []
-    _, _, questions, answers, authority, extra = struct.unpack("!HHHHHH", packet[:12])
-    offset = 12
-    for _ in range(questions):           # Skip the copy of our question.
-        _, offset = read_dns_name(packet, offset)
-        offset += 4
     results = []
-    for _ in range(answers + authority + extra):
-        if offset >= len(packet):
-            break
-        _, offset = read_dns_name(packet, offset)
-        record_type, _, _, data_length = struct.unpack("!HHIH", packet[offset:offset + 10])
-        offset += 10
-        data = packet[offset:offset + data_length]
-        if record_type == 12:    # PTR: a name
-            value, _ = read_dns_name(packet, offset)
-            results.append((12, value))
-        elif record_type == 16:  # TXT: a list of short strings
-            strings, position = [], 0
-            while position < len(data):
-                size = data[position]
-                strings.append(data[position + 1:position + 1 + size].decode("utf-8", errors="replace"))
-                position += 1 + size
-            results.append((16, strings))
-        offset += data_length
+    try:
+        if len(packet) < 12:
+            return []
+        _, _, questions, answers, authority, extra = struct.unpack("!HHHHHH", packet[:12])
+        offset = 12
+        for _ in range(min(questions, MOST_RECORDS)):  # Skip the copy of our question.
+            _, offset = read_dns_name(packet, offset)
+            offset += 4
+        for _ in range(min(answers + authority + extra, MOST_RECORDS)):
+            if offset >= len(packet):
+                break
+            _, offset = read_dns_name(packet, offset)
+            if offset + 10 > len(packet):
+                raise BadReply("a record's header is cut short")
+            record_type, _, _, data_length = struct.unpack("!HHIH", packet[offset:offset + 10])
+            offset += 10
+            if offset + data_length > len(packet):
+                raise BadReply("a record claims more data than the answer holds")
+            data = packet[offset:offset + data_length]
+            if record_type == 12:    # PTR: a name
+                value, _ = read_dns_name(packet, offset)
+                results.append((12, value))
+            elif record_type == 16:  # TXT: a list of short strings
+                strings, position = [], 0
+                while position < len(data):
+                    size = data[position]
+                    text = data[position + 1:position + 1 + size].decode("utf-8", errors="replace")
+                    strings.append(common.clean_text(text))
+                    position += 1 + size
+                results.append((16, strings))
+            offset += data_length
+    except (BadReply, struct.error, IndexError):
+        pass  # A malformed answer: keep what was read before the fault.
     return results
 
 
-def ask_device(address: str, name: str, record_type: int, wait_seconds: float = 1.5) -> List[tuple]:
-    """Send one DNS question to the device on port 5353 and read its answers."""
+def ask_device(address: str, name: str, record_type: int, wait_seconds: float = 1.5,
+               port: int = 5353) -> List[tuple]:
+    """
+    Send one DNS question to the device on port 5353 and read its answers.
+    (The `port` setting exists only so the self-checks can use a pretend device.)
+
+    connect() on this kind of socket sends nothing. It tells the operating
+    system "this conversation is with `address` only", so a reply from
+    any OTHER device is thrown away before HomeWatch ever sees it.
+    """
+    try:
+        question = build_dns_question(name, record_type)
+    except ValueError:
+        return []  # The name can't be asked about; nothing was sent.
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(wait_seconds)
     try:
-        sock.sendto(build_dns_question(name, record_type), (address, 5353))
-        reply, _ = sock.recvfrom(9000)
-        return read_dns_answers(reply)
+        sock.connect((address, port))
+        sock.send(question)
+        return read_dns_answers(sock.recv(9000))
     except OSError:
         return []  # No answer: many devices don't use this service.
     finally:
@@ -256,7 +320,7 @@ def clues_from_broadcast(address: str) -> List[Clue]:
                 continue
             for entry in value:
                 if entry.lower().startswith("model="):
-                    model = entry.split("=", 1)[1]
+                    model = entry.split("=", 1)[1][:40]
                     clues.append(Clue("broadcast", f"it reports model code {model}", describe_model_code(model), 3))
     return clues
 
@@ -325,39 +389,89 @@ def clues_from_ports(address: str) -> List[Clue]:
 # Clue 4: the title of the device's own web page
 # ---------------------------------------------------------------------------
 
-def read_web_title(address: str, port: int, use_https: bool = False, wait_seconds: float = 2.0) -> str:
-    """
-    Ask for the front page of the device's built-in web page and return its
-    <title>, which usually names the brand and model. Returns "" if none.
+# How much of a page HomeWatch reads when looking for its title, and how many
+# times it will follow a device from one of its own pages to another.
+MOST_PAGE_BYTES = 65536
+MOST_HOPS = 3
 
-    For HTTPS we skip certificate checks: home devices use self-made
-    certificates, and we only read the title. We never send a password.
+# The longest HomeWatch will spend on one device's web page, start to finish,
+# however slowly the device answers (see common.give_up_after).
+LONGEST_PAGE_WAIT = 10.0
+
+
+def read_front_page(address: str, port: int, use_https: bool = False, wait_seconds: float = 2.0):
     """
-    scheme = "https" if use_https else "http"
-    context = ssl._create_unverified_context() if use_https else None
-    try:
-        with urllib.request.urlopen(f"{scheme}://{address}:{port}/", timeout=wait_seconds,
-                                    context=context) as response:
-            page = response.read(65536).decode("utf-8", errors="replace")
-    except Exception:
-        return ""
-    return extract_title(page)
+    Ask for the front page of the device's built-in web page.
+
+    Returns two things:
+        title          the page's <title>, which usually names the brand
+                       and model ("" if there is none)
+        sent_elsewhere "" normally. If the device answered "go to this
+                       OTHER address instead", the address it named.
+
+    THE RULE ABOUT REDIRECTS. Many devices answer the first request with
+    "go to my login page", and that is fine: HomeWatch follows, as long
+    as the new address is on the SAME device. If the device points
+    anywhere else (another device, this computer, or the internet),
+    HomeWatch stops and reports where it was pointed. Otherwise any
+    gadget on your network could make your computer contact an internet
+    address of the gadget's choosing.
+
+    The request goes straight to the device, never through a proxy. For
+    HTTPS we skip certificate checks: home devices use self-made
+    certificates, and we only read the title. We never send a password.
+
+    The whole job is given LONGEST_PAGE_WAIT seconds at most, so a device
+    that answers a byte at a time cannot hold up the scan.
+    """
+    return common.give_up_after(LONGEST_PAGE_WAIT,
+                                lambda: _read_front_page(address, port, use_https, wait_seconds),
+                                otherwise=("", ""))
+
+
+def _read_front_page(address: str, port: int, use_https: bool, wait_seconds: float):
+    """The work of read_front_page, without the overall time limit."""
+    current = f"{'https' if use_https else 'http'}://{address}:{port}/"
+    for _ in range(MOST_HOPS):
+        try:
+            with common.open_web_address(current, timeout=wait_seconds, check_certificate=False) as response:
+                page = response.read(MOST_PAGE_BYTES).decode("utf-8", errors="replace")
+            return extract_title(page), ""
+        except common.RedirectRefused as redirect:
+            # Work out the full address the device named, then check it.
+            target = urllib.parse.urljoin(current, redirect.target)
+            parts = urllib.parse.urlsplit(target)
+            if parts.scheme in ("http", "https") and parts.hostname == address:
+                current = target      # Same device: follow.
+                continue
+            return "", common.clean_text(target, 120)
+        except Exception:
+            return "", ""             # No page, or not a web page at all.
+    return "", ""                     # Too many hops: give up quietly.
+
+
+def read_web_title(address: str, port: int, use_https: bool = False, wait_seconds: float = 2.0) -> str:
+    """The title of the device's front page, or "" if there is none. See read_front_page."""
+    return read_front_page(address, port, use_https, wait_seconds)[0]
 
 
 def extract_title(page: str) -> str:
-    """Pull the text between <title> and </title>, tidied up."""
+    """Pull the text between <title> and </title>, cleaned and tidied up."""
     match = re.search(r"<title[^>]*>(.*?)</title>", page, flags=re.IGNORECASE | re.DOTALL)
-    return " ".join(match.group(1).split())[:80] if match else ""
+    return common.clean_text(match.group(1), 80) if match else ""
 
 
 def clues_from_web(address: str) -> List[Clue]:
     """Read web page titles on the usual ports and turn them into clues."""
     clues = []
     for port, https in [(80, False), (443, True), (8080, False)]:
-        title = read_web_title(address, port, https)
+        title, sent_elsewhere = read_front_page(address, port, https)
         if title:
             clues.append(Clue("web page", f'its web page on port {port} is titled "{title}"', "", 2))
             clues.extend(clues_from_name(title, "web page"))
+        if sent_elsewhere:
+            clues.append(Clue("web page", f"its web page on port {port} sends visitors to {sent_elsewhere} "
+                                          "(HomeWatch did not follow)", "", 1))
     return clues
 
 
@@ -458,7 +572,10 @@ def load_devices_from_baseline() -> List[tuple]:
         raise SystemExit("No baseline found. Run inventory first:  python3 -m homewatch.inventory")
     with open(path, "r", encoding="utf-8") as handle:
         baseline = json.load(handle)
-    return [(r["ip"], r.get("mac", ""), r.get("label") or r.get("hostname", "")) for r in baseline.values()]
+    # Names are cleaned again here, in case the baseline was saved by an
+    # older version of HomeWatch that did not clean them.
+    return [(r["ip"], r.get("mac", ""), common.clean_text(r.get("label") or r.get("hostname", "")))
+            for r in baseline.values()]
 
 
 def print_identity(identity: Identity) -> None:

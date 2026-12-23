@@ -2,6 +2,15 @@
 # Windows and Linux, with the oldest and newest supported Python versions.
 # The tests never touch a real network: they use sample text and a
 # pretend device on the test machine itself.
+#
+# HOW THIS FILE PROTECTS ITSELF
+# - "permissions: contents: read" means these jobs can read the code and
+#   do nothing else: they cannot change the repository or publish anything.
+# - Each outside building block ("action") is named by the exact commit
+#   it was checked at (the long code after the @), not by a version label
+#   that its owner could later point at different code. The label is kept
+#   as a comment so a person can read it. Dependabot (see
+#   .github/dependabot.yml) proposes an update when a new version appears.
 
 name: tests
 
@@ -20,10 +29,15 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python-version: ["3.10", "3.13"]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false   # Don't leave the job's access token lying in the checked-out folder.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Check the published checksums match the files
+        run: python tools/checksums.py
       - name: Run the self-checks
         run: python -m unittest discover tests -v

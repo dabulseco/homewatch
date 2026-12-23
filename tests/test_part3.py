@@ -10,7 +10,6 @@ real data folder. Each test works in a temporary folder that is thrown
 away afterwards, with a small pretend Pi-hole diary made on the spot.
 """
 
-import http.server
 import json
 import sqlite3
 import tempfile
@@ -18,7 +17,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -149,7 +148,7 @@ class WatchTests(TemporaryDataFolder):
         self.assertIn("192.168.1.20", watch.build_push_message(alerts, include_details=True))
 
     def test_no_phone_alert_is_sent_unless_switched_on(self):
-        with mock.patch("urllib.request.urlopen") as network:
+        with mock.patch.object(common, "open_web_address") as network:
             self.assertFalse(watch.send_push([{"level": "INFO", "title": "t", "detail": "d"}]))
             network.assert_not_called()
 
@@ -264,17 +263,19 @@ class DashboardTests(TemporaryDataFolder):
 
     def test_served_dashboard_hands_out_one_page_and_nothing_else(self):
         """Start the tiny web server on this computer only, and ask it for two things."""
-        server = http.server.HTTPServer(("127.0.0.1", 0), dashboard.OnePageHandler)
+        server = dashboard.make_server("127.0.0.1", 0)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(thread.join)
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         address = f"http://127.0.0.1:{server.server_address[1]}"
-        with urllib.request.urlopen(address + "/", timeout=5) as answer:
+        # common.open_web_address goes straight to the test server, whatever
+        # proxy the computer running these checks happens to be set up with.
+        with common.open_web_address(address + "/", timeout=5) as answer:
             self.assertIn("HomeWatch dashboard", answer.read().decode("utf-8"))
         with self.assertRaises(urllib.error.HTTPError) as refused:
-            urllib.request.urlopen(address + "/baseline.json", timeout=5)
+            common.open_web_address(address + "/baseline.json", timeout=5)
         self.assertEqual(refused.exception.code, 404)
 
 
