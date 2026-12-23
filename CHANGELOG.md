@@ -21,7 +21,7 @@ Security:
 Fixes:
 
 - An IPv6 network now gets a plain message, not a Python error.
-- An item marked "done" in the same minute as its report no longer comes straight back.
+- An item marked "done" in the same minute as its report no longer comes straight back. (The two times are compared with a few seconds' margin, because the clock that stamps files and the clock that times your decision do not tick in step, least of all on Windows.)
 - With `router_check --no-questions`, UPnP found switched on now reaches the to-do list.
 - The router is found on Linux systems that have only the older `route -n` command.
 - The `watch --schedule` line now works when HomeWatch lives in a folder whose name contains a space.
@@ -31,7 +31,7 @@ Housekeeping:
 
 - `tools/checksums.py` checks a copy against `SHA256SUMS` on Mac, Windows and Linux; the automatic tests now run it, so the list cannot go stale. `.gitattributes` keeps line endings the same everywhere, so the checksums also match after a `git clone` on Windows.
 - The test workflow names its building blocks by exact commit, and Dependabot proposes updates to them.
-- 48 more self-checks (116 in all), in which pretend devices misbehave. None touches a real network.
+- 49 more self-checks (117 in all), in which pretend devices misbehave. None touches a real network.
 - These changes have been tested with pretend devices only, not yet on a real home network.
 
 ## 0.3.0 (2026-12-22) - router check, for expert review

@@ -593,6 +593,25 @@ class BugFixTests(TemporaryDataFolder):
         os.utime(report, (later, later))
         self.assertFalse(defend.is_settled(item, actions))
 
+    def test_done_survives_two_clocks_that_disagree_slightly(self):
+        """
+        The decision's time and the report file's time come from different
+        clocks. On Windows the file's stamp can be a few hundredths of a
+        second AHEAD of the decision made just after it. That must not
+        bring a "done" item back.
+        """
+        report = self.data / "port_audit_20270101_0000.json"
+        report.write_text("[]", encoding="utf-8")
+        item = defend.TodoItem(key="door|192.168.1.20|5555", level="HIGH", title="t", why="w", steps=[])
+        actions = {}
+        defend.save_action(actions, item, "done")
+        decided = datetime.fromisoformat(actions[item.key]["when"]).timestamp()
+        for seconds_ahead in (0.016, 0.5, 2.0):           # A slow clock; a USB stick's 2-second stamps.
+            os.utime(report, (decided + seconds_ahead, decided + seconds_ahead))
+            self.assertTrue(defend.is_settled(item, actions), f"report stamped {seconds_ahead}s ahead")
+        os.utime(report, (decided + 60, decided + 60))    # A real re-check, a minute later.
+        self.assertFalse(defend.is_settled(item, actions))
+
     def test_decisions_saved_by_older_versions_are_still_read(self):
         item = defend.TodoItem(key="door|192.168.1.20|5555", level="HIGH", title="t", why="w", steps=[])
         self.assertTrue(defend.is_settled(item, {item.key: {"status": "done", "when": "2026-12-21T14:09"}}))

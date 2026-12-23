@@ -44,7 +44,7 @@ import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -228,6 +228,14 @@ def build_todo_list(include_settled: bool = False) -> List[TodoItem]:
 
 # For each kind of to-do item (the first part of its key), the reports
 # that would show the same problem again if it has not really gone away.
+# Two clocks are compared in is_settled() below: the time you made a decision
+# and the time the computer stamped on a report file. They do not tick in
+# step. On Windows the first can lag the second by a few hundredths of a
+# second, and some USB sticks stamp files only to the nearest 2 seconds. So
+# a report counts as "newer than your decision" only if it is newer by more
+# than this margin. (Running a check again always takes longer than that.)
+CLOCK_MARGIN = timedelta(seconds=5)
+
 REPORTS_BY_KIND = {
     "door": ["port_audit_*.json", "router_check_*.json"],
     "new": ["inventory_*.csv"],
@@ -254,7 +262,7 @@ def is_settled(item: TodoItem, actions: Dict[str, dict]) -> bool:
         kind = item.key.split("|")[0]
         reports = [newest_file(pattern) for pattern in REPORTS_BY_KIND[kind]]
         decided = datetime.fromisoformat(decision["when"])
-        return all(datetime.fromtimestamp(report.stat().st_mtime) <= decided
+        return all(datetime.fromtimestamp(report.stat().st_mtime) <= decided + CLOCK_MARGIN
                    for report in reports if report)
     return False
 
