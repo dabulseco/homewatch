@@ -649,5 +649,47 @@ class BugFixTests(TemporaryDataFolder):
         self.assertLessEqual(len(waiting), 8)                  # ...and at most 8 helper threads were ever in use.
 
 
+# ---------------------------------------------------------------------------
+# 7. The computer running HomeWatch must recognise itself (added in 0.3.2)
+# ---------------------------------------------------------------------------
+
+class ThisComputerTests(unittest.TestCase):
+    """
+    The author's own laptop once appeared in his inventory as an unnamed
+    stranger with risky open doors. It was the Mac running the scan: a Mac
+    lists its own address in its table of neighbours, with no name.
+    """
+
+    def take(self, neighbours: dict) -> list:
+        """Run the inventory with a pretend table of neighbours; this computer is 192.168.1.23."""
+        with mock.patch.object(inventory, "knock_on_every_address"), \
+                mock.patch.object(inventory, "read_arp_table", return_value=neighbours), \
+                mock.patch.object(inventory, "lookup_hostname", return_value=""), \
+                mock.patch.object(common, "find_this_computers_address", return_value="192.168.1.23"), \
+                mock.patch.object(socket, "gethostname", return_value="Dylans-MacBook-Pro.local"), \
+                contextlib.redirect_stdout(io.StringIO()):
+            return inventory.take_inventory("192.168.1.0/24")
+
+    def test_a_computer_that_lists_itself_is_labelled_not_left_anonymous(self):
+        # As on a Mac: this computer's own address is in the table, with a private hardware address.
+        devices = self.take({"192.168.1.1": "a4:2b:b0:12:34:56", "192.168.1.23": "6e:4c:3e:aa:bb:cc"})
+        mine = [d for d in devices if d.ip == "192.168.1.23"]
+        self.assertEqual(len(mine), 1, "this computer must appear exactly once")
+        self.assertEqual(mine[0].maker, inventory.THIS_COMPUTER)
+        self.assertEqual(mine[0].hostname, "Dylans-MacBook-Pro.local")
+        self.assertEqual(mine[0].mac, "6e:4c:3e:aa:bb:cc")      # The address the network really sees.
+
+    def test_a_computer_that_leaves_itself_out_is_added(self):
+        # As on Windows and Linux: the table holds only the neighbours.
+        devices = self.take({"192.168.1.1": "a4:2b:b0:12:34:56"})
+        mine = [d for d in devices if d.ip == "192.168.1.23"]
+        self.assertEqual(len(mine), 1)
+        self.assertEqual(mine[0].maker, inventory.THIS_COMPUTER)
+
+    def test_the_label_fits_in_the_table_on_screen(self):
+        self.assertLessEqual(len(inventory.THIS_COMPUTER), 40)   # The Maker column shows 40 characters.
+        self.assertTrue(inventory.THIS_COMPUTER.startswith("this computer"))
+
+
 if __name__ == "__main__":
     unittest.main()

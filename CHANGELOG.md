@@ -2,6 +2,11 @@
 
 All notable changes to HomeWatch. Dates are in year-month-day form.
 
+## 0.3.2 (2026-12-23) - the inventory recognises the computer it runs on
+
+- `inventory`: the computer running HomeWatch is now always labelled "this computer". Before, that only happened when the computer was missing from its own table of neighbours. A Mac lists itself there, with no name, so the author's own laptop appeared in his inventory as an unnamed device with risky open doors (the story is in Chapter 10 of the book).
+- 3 more self-checks (120 in all). None touches a real network.
+
 ## 0.3.1 (2026-12-23) - security hardening after a code review
 
 A code review of version 0.3.0 recommended the changes below. From this version on, HomeWatch treats every answer from a device as possibly hostile (see "What HomeWatch assumes" in `SECURITY.md`).

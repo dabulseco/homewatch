@@ -299,13 +299,28 @@ def save_inventory_csv(devices: List[Device], stamp: str) -> None:
 # Putting it together
 # ---------------------------------------------------------------------------
 
+# What HomeWatch writes in the "Maker" column for the computer it is running on.
+THIS_COMPUTER = "this computer (running HomeWatch)"
+
+
 def take_inventory(network_text: Optional[str] = None) -> List[Device]:
-    """Run steps 1-4 and return a list of Device records."""
+    """
+    Run steps 1-4 and return a list of Device records.
+
+    ONE LINE IN THE LIST IS THE COMPUTER RUNNING HOMEWATCH, and it is
+    easy to mistake for a stranger. Some systems (Macs among them) list
+    their own address in their table of neighbours, usually with no name;
+    others leave themselves out. Either way, HomeWatch finds its own
+    address and labels that line "this computer", so you are never left
+    wondering about the laptop in front of you.
+    """
     network = common.check_network_is_safe_to_scan(network_text or common.guess_home_network())
     print(f"\nLooking for devices on {network} ...")
 
     knock_on_every_address(network)
     arp_table = read_arp_table()
+    my_address = common.find_this_computers_address()
+    my_name = common.clean_text(socket.gethostname(), 253)
 
     now = datetime.now().isoformat(timespec="minutes")
     addresses_in_network = {str(host) for host in network.hosts()}
@@ -313,6 +328,11 @@ def take_inventory(network_text: Optional[str] = None) -> List[Device]:
     for ip, mac in sorted(arp_table.items(), key=lambda item: tuple(int(p) for p in item[0].split("."))):
         if not common.is_private_home_address(ip) or ip not in addresses_in_network:
             continue  # Ignore entries from other networks (e.g. a VPN).
+        if ip == my_address:
+            # This computer, listed in its own table (as a Mac does).
+            devices.append(Device(ip=ip, mac=mac, hostname=my_name, maker=THIS_COMPUTER,
+                                  first_seen=now, last_seen=now))
+            continue
         devices.append(Device(
             ip=ip, mac=mac,
             hostname=lookup_hostname(ip),
@@ -320,15 +340,10 @@ def take_inventory(network_text: Optional[str] = None) -> List[Device]:
             first_seen=now, last_seen=now,
         ))
 
-    # This computer never appears in its own ARP table, so add it by hand.
-    my_address = common.find_this_computers_address()
+    # This computer, when its own table leaves it out (as Windows and Linux do): add it by hand.
     if my_address in addresses_in_network and my_address not in arp_table:
-        devices.append(Device(
-            ip=my_address, mac=this_computers_mac(),
-            hostname=common.clean_text(socket.gethostname(), 253),
-            maker="this computer (the one running HomeWatch)",
-            first_seen=now, last_seen=now,
-        ))
+        devices.append(Device(ip=my_address, mac=this_computers_mac(), hostname=my_name,
+                              maker=THIS_COMPUTER, first_seen=now, last_seen=now))
     return devices
 
 
