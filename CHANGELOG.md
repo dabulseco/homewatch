@@ -2,6 +2,15 @@
 
 All notable changes to HomeWatch. Dates are in year-month-day form.
 
+## 0.3.4 (2026-12-24) - identify uses what you already know
+
+- `identify --target <address>` used to look at the address alone. It ignored your baseline, so a device you had already named still came back as "(no name)" and "not sure yet". It now looks the device up in your baseline whichever way you ask, and shows the name you typed on a line that starts "You named it:".
+- Your label follows the device, not the address. HomeWatch first checks which hardware address is at each IP address right now (it reads this computer's own table of neighbors, which sends nothing new). If your router has handed that address to a different device, identify says so and does not lend it the old label.
+- A device that tells identify nothing now gets an explanation. Either it is switched on but answered none of the questions, which is normal for a Windows computer with its firewall on, or nothing answered at that address at all, so it may be off, asleep or away.
+- If the optional `mac-vendor-lookup` package is installed, the maker of the device's network part is shown as one more clue. It is a hint, never proof.
+- Asked about the computer it is running on, identify says "this computer" instead of guessing.
+- 12 new self-checks, 132 in all. None touches a real network.
+
 ## 0.3.3 (2026-12-23) - American spelling throughout
 
 - Every message HomeWatch prints, every comment and every document now uses American spelling, to match the book. For example, the inventory now says "private (randomized) address" and asks "do I recognize it?".

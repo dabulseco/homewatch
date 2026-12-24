@@ -18,8 +18,16 @@ would, and then making a best guess. For each device it:
     4. Reads the TITLE of the device's settings web page, if it has one
        (printers and routers usually show their brand and model there).
 
+It also uses what HomeWatch already knows. If you have typed a name for
+the device into its "label" in data/baseline.json, that name is shown and
+trusted. If the inventory could name the maker of its network part, that
+is a clue too. This works whichever way you ask, for every device or for
+one address.
+
 It then prints a best guess, the clues behind it, and the simplest way to
-confirm it yourself.
+confirm it yourself. When a device tells it nothing, it says why: either
+the device is there but keeps quiet (a Windows computer with its firewall
+on does this), or nothing answered at that address at all.
 
 HOW TO RUN IT (from the HomeWatch folder)
 -----------------------------------------
@@ -41,16 +49,15 @@ IT DOES NOT TRUST THE ANSWERS. A device can answer with anything. So:
 
 import argparse
 import concurrent.futures
-import json
 import re
 import socket
 import struct
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import List
+from typing import Dict, List
 
-from homewatch import common
+from homewatch import common, inventory
 
 
 # ---------------------------------------------------------------------------
@@ -71,7 +78,9 @@ class Identity:
     """Everything identify.py learned about one device, and its best guess."""
     address: str
     mac: str = ""
-    known_name: str = ""
+    known_name: str = ""             # The name the device has on the network, if any.
+    label: str = ""                  # The name YOU typed into data/baseline.json, if any.
+    is_this_computer: bool = False   # True for the computer HomeWatch is running on.
     clues: List[Clue] = field(default_factory=list)
     best_guess: str = "not sure yet"
     how_to_confirm: str = ""
@@ -133,13 +142,54 @@ def clues_from_name(name: str, source: str) -> List[Clue]:
     """Look for known words in a device name and turn matches into clues."""
     clues = []
     lowered = name.lower()
+    what = "your label" if source == "your label" else "name"   # Say whose words these are.
     for word, suggestion, strength in NAME_PATTERNS:
         if word in STAND_ALONE_WORDS:
             if re.search(rf"(^|[^a-z]){re.escape(word)}([^a-z]|$)", lowered):
-                clues.append(Clue(source, f'name "{name}" contains "{word}"', suggestion, strength))
+                clues.append(Clue(source, f'{what} "{name}" contains "{word}"', suggestion, strength))
         elif word in lowered:
-            clues.append(Clue(source, f'name "{name}" contains "{word}"', suggestion, strength))
+            clues.append(Clue(source, f'{what} "{name}" contains "{word}"', suggestion, strength))
     return clues
+
+
+# ---------------------------------------------------------------------------
+# Clue 1b: who made the device's network part
+# ---------------------------------------------------------------------------
+# The inventory can name the maker of a device's network part when the
+# optional package `mac-vendor-lookup` is installed (see inventory.py).
+# A maker is a hint, never proof: the same company's parts sit inside many
+# brands of device. Each line: (a word in the maker's name, what it
+# suggests, how strong). An empty suggestion means "show it, but draw no
+# conclusion from it".
+
+MAKER_PATTERNS = [
+    ("intel", "Windows or Linux computer", 1),
+    ("apple", "Apple device (iPhone, iPad, Mac, Apple TV or Watch)", 2),
+    ("epson", "Epson printer", 2),
+    ("brother", "Brother printer", 2),
+    ("canon", "Canon printer or camera", 2),
+    ("hewlett", "HP printer or computer", 1),
+    ("raspberry", "Raspberry Pi", 3),
+    ("roku", "Roku streaming device", 3),
+    ("sonos", "Sonos speaker", 3),
+    ("amazon", "Amazon device (Echo, Fire TV or Kindle)", 2),
+    ("espressif", "smart-home gadget such as a plug, bulb or sensor", 2),
+    ("tp-link", "", 1),
+    ("sercomm", "", 1),
+    ("samsung", "", 1),
+    ("google", "", 1),
+]
+
+
+def clues_from_maker(maker: str) -> List[Clue]:
+    """Turn the maker of the device's network part into one clue (or none)."""
+    lowered = maker.lower()
+    if not maker or lowered.startswith(("unknown", "private (", "this computer")):
+        return []       # No maker is known for this device.
+    for word, suggestion, strength in MAKER_PATTERNS:
+        if word in lowered:
+            return [Clue("maker", f"its network part was made by {maker}", suggestion, strength)]
+    return [Clue("maker", f"its network part was made by {maker}", "", 1)]
 
 
 # ---------------------------------------------------------------------------
@@ -536,6 +586,13 @@ def weigh_clues(identity: Identity) -> None:
         best_kind, score = max(scores.items(), key=lambda item: item[1])
         certainty = "very likely" if score >= 5 else "probably" if score >= 3 else "possibly"
         identity.best_guess = f"{certainty} {best_wording[best_kind][0]}"
+    elif identity.label:
+        # No clue points anywhere, but you have already told HomeWatch what
+        # this is. Your own knowledge beats "not sure yet".
+        identity.best_guess = f'"{identity.label}" (the name you gave it; no clue contradicts it)'
+
+    if identity.is_this_computer:
+        identity.best_guess = "this computer, the one running HomeWatch"
 
     guess = identity.best_guess.lower()
     tip = "Try the off-and-on test: switch one device off, run the inventory again, and see which line disappears."
@@ -543,45 +600,131 @@ def weigh_clues(identity: Identity) -> None:
         if word in guess:
             tip = advice
             break
+    if identity.is_this_computer:
+        tip = "Nothing to confirm: this is the computer you are typing on."
+    elif identity.label:
+        tip = ("You named this device yourself. If a clue above does not fit that name, do the off-and-on test: "
+               "switch the device off, run the inventory again, and see which line disappears.")
     identity.how_to_confirm = tip.replace("{address}", identity.address)
 
 
-def identify(address: str, mac: str = "", known_name: str = "") -> Identity:
-    """Collect every kind of clue for one device and make a best guess."""
-    identity = Identity(address=address, mac=mac, known_name=known_name)
+def identify(address: str, mac: str = "", known_name: str = "", label: str = "", maker: str = "",
+             is_present: bool = True, is_this_computer: bool = False, extra_notes: tuple = ()) -> Identity:
+    """
+    Collect every kind of clue for one device and make a best guess.
+
+    `label` is the name you typed into data/baseline.json, `known_name` the
+    name the device has on the network, and `maker` the maker of its
+    network part; all three come from what_is_known() below and may be
+    empty. `is_present` says whether anything answered at that address
+    during the roll call. `extra_notes` are plain-English remarks to show
+    with the clues.
+    """
+    identity = Identity(address=address, mac=mac, known_name=known_name, label=label,
+                        is_this_computer=is_this_computer)
+    if label:
+        identity.clues.extend(clues_from_name(label, "your label"))
+        if known_name and known_name != label:
+            identity.clues.append(Clue("name", f'on the network it is called "{known_name}"', "", 1))
     if known_name:
         identity.clues.extend(clues_from_name(known_name, "name"))
-    identity.clues.extend(clues_from_broadcast(address))
-    identity.clues.extend(clues_from_ports(address))
-    identity.clues.extend(clues_from_web(address))
+    identity.clues.extend(clues_from_maker(maker))
+
+    answers = clues_from_broadcast(address) + clues_from_ports(address) + clues_from_web(address)
+    identity.clues.extend(answers)
     if mac and len(mac) >= 2 and mac[1] in "26ae":
         identity.clues.append(Clue("name", "it uses a private (randomized) hardware address",
                                    "", 1))
+    for note in extra_notes:
+        identity.clues.append(Clue("note", note, "", 0))
+
+    # Say plainly WHY there is nothing to report, instead of leaving a blank.
+    if is_this_computer:
+        identity.clues.append(Clue("note", "this is the computer HomeWatch is running on", "", 3))
+    elif not answers and is_present:
+        identity.clues.append(Clue("note", "it is switched on, but it answered none of HomeWatch's questions. "
+                                           "That is normal for a Windows computer with its firewall on, "
+                                           "and it is good behavior, not a fault", "", 0))
+    elif not answers:
+        identity.clues.append(Clue("note", "nothing answered at this address just now. "
+                                           "The device may be switched off, asleep or away from home", "", 0))
     weigh_clues(identity)
     return identity
+
+
+# ---------------------------------------------------------------------------
+# What HomeWatch already knows about a device
+# ---------------------------------------------------------------------------
+# Your baseline (data/baseline.json) is filed by hardware address, because
+# a device keeps its hardware address while your router may hand it a
+# different IP address next week. So before using the baseline we find out
+# which hardware address is at each IP address RIGHT NOW. Your computer
+# keeps that list itself (its "table of neighbors"); reading it sends nothing.
+
+def take_roll_call(addresses: List[str]) -> Dict[str, str]:
+    """
+    Find out which hardware address is at each IP address right now.
+
+    Knocking once on a device makes this computer look up its hardware
+    address, whether or not the door opens. Then we read this computer's
+    own table of neighbors. Returns {ip_address: hardware_address} for
+    every address where something answered.
+    """
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(lambda address: knock(address, 80), addresses))
+    return inventory.read_arp_table()
+
+
+def what_is_known(address: str, baseline: Dict[str, dict], neighbors: Dict[str, str], my_address: str = "") -> dict:
+    """
+    Gather what HomeWatch already knows about the device at `address`:
+    the label you typed, its name on the network, and who made it.
+
+    Returns the keyword arguments for identify(). Three cases:
+
+      1. Something answered at the address. We use the baseline entry for
+         THAT hardware address, so your label follows the device even if
+         its IP address has changed.
+      2. Nothing answered. We fall back to the device your baseline last
+         saw at this address, and identify() says it may be off or asleep.
+      3. The address now belongs to a different device than the one in
+         your baseline. We describe what is there now, and say so.
+    """
+    if address == my_address:
+        return {"mac": neighbors.get(address, ""), "known_name": common.clean_text(socket.gethostname(), 253),
+                "is_this_computer": True}
+
+    mac = neighbors.get(address, "")
+    last_seen_here = next((r for r in baseline.values() if r.get("ip") == address), None)
+    notes = []
+    if mac:
+        record = baseline.get(mac, {})
+        if last_seen_here and last_seen_here.get("mac") != mac:
+            earlier = last_seen_here.get("label") or last_seen_here.get("hostname") or "another device"
+            notes.append(f'your baseline last saw "{common.clean_text(earlier)}" at this address; '
+                         "a different device has it now. Run the inventory to bring the baseline up to date")
+    else:
+        record = last_seen_here or {}
+        mac = record.get("mac", "")
+
+    return {"mac": mac,
+            "known_name": common.clean_text(record.get("hostname", "")),
+            "label": common.clean_text(record.get("label", "")),
+            "maker": inventory.lookup_maker(mac) if mac else "",
+            "is_present": address in neighbors,
+            "extra_notes": tuple(notes)}
 
 
 # ---------------------------------------------------------------------------
 # Running it
 # ---------------------------------------------------------------------------
 
-def load_devices_from_baseline() -> List[tuple]:
-    """Read (address, mac, name) for every device in the baseline."""
-    path = common.DATA_FOLDER / "baseline.json"
-    if not path.exists():
-        raise SystemExit("No baseline found. Run inventory first:  python3 -m homewatch.inventory")
-    with open(path, "r", encoding="utf-8") as handle:
-        baseline = json.load(handle)
-    # Names are cleaned again here, in case the baseline was saved by an
-    # older version of HomeWatch that did not clean them.
-    return [(r["ip"], r.get("mac", ""), common.clean_text(r.get("label") or r.get("hostname", "")))
-            for r in baseline.values()]
-
-
 def print_identity(identity: Identity) -> None:
     """Show one device's clues and best guess on screen."""
-    title = identity.known_name or "(no name)"
+    title = identity.label or identity.known_name or "(no name)"
     print(f"\n{identity.address}  {title}")
+    if identity.label:
+        print(f"   You named it: {identity.label}")
     print(f"   Best guess: {identity.best_guess}")
     for clue in sorted(identity.clues, key=lambda c: -c.strength):
         print(f"   - {clue.detail}")
@@ -592,8 +735,10 @@ def write_report(identities: List[Identity], stamp: str) -> None:
     """Save the results as a readable Markdown file in the data folder."""
     lines = [f"# HomeWatch identify, {stamp}", ""]
     for item in identities:
-        lines += [f"## {item.address} {item.known_name}".rstrip(), "",
-                  f"**Best guess:** {item.best_guess}", "", "**Clues:**", ""]
+        lines += [f"## {item.address} {item.label or item.known_name}".rstrip(), ""]
+        if item.label:
+            lines += [f"**You named it:** {item.label}", ""]
+        lines += [f"**Best guess:** {item.best_guess}", "", "**Clues:**", ""]
         lines += [f"- {c.detail}" for c in sorted(item.clues, key=lambda c: -c.strength)] or ["- none found"]
         lines += ["", f"**To confirm:** {item.how_to_confirm}", ""]
     path = common.ensure_data_folder() / f"identify_{stamp}.md"
@@ -612,14 +757,28 @@ def main() -> None:
     common.print_banner("Identify", "What is each device? Read-only: nothing is changed.")
     common.confirm_permission(skip_question=options.yes)
 
-    devices = [(a, "", "") for a in options.target] if options.target else load_devices_from_baseline()
-    devices = [d for d in devices if common.is_private_home_address(d[0])]
-    if not devices:
+    # Which addresses? The ones you named, or every address in your baseline.
+    baseline = inventory.load_baseline()
+    if options.target:
+        addresses = options.target
+    elif baseline:
+        addresses = [record["ip"] for record in baseline.values() if record.get("ip")]
+    else:
+        raise SystemExit("No baseline found. Run inventory first:  python3 -m homewatch.inventory")
+    addresses = [a for a in dict.fromkeys(addresses) if common.is_private_home_address(a)]   # no repeats
+    if not addresses:
         raise SystemExit("\nNothing to identify: no private home-network addresses were given.")
 
-    print(f"\nGathering clues about {len(devices)} device(s). This takes about 10 seconds each ...")
+    print(f"\nGathering clues about {len(addresses)} device(s). This takes about 10 seconds each ...")
+
+    # First see who is there, and look each one up in your baseline, so the
+    # names and labels you already have are used whichever way you ask.
+    neighbors = take_roll_call(addresses)
+    my_address = common.find_this_computers_address()
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        identities = list(pool.map(lambda d: identify(*d), devices))
+        identities = list(pool.map(
+            lambda address: identify(address, **what_is_known(address, baseline, neighbors, my_address)),
+            addresses))
 
     for identity in identities:
         print_identity(identity)

@@ -8,9 +8,16 @@ These tests never touch your real network. They use sample text and a
 tiny "pretend device" that listens on this computer only (127.0.0.1).
 """
 
+import contextlib
+import io
+import json
 import socket
+import sys
+import tempfile
 import threading
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import http.server
 import struct
@@ -235,6 +242,128 @@ class PortCheckTests(unittest.TestCase):
         adb = [f for f in findings if f.port == 5555]
         self.assertEqual(len(adb), 1)
         self.assertEqual(adb[0].level, "HIGH")
+
+
+class IdentifyUsesWhatYouAlreadyKnowTests(unittest.TestCase):
+    """
+    The identify tool must use the baseline: the label you typed, the
+    device's name and its maker. And when a device says nothing, the tool
+    must say why instead of printing an empty "not sure yet".
+    """
+
+    LAPTOP = "4c:0f:3e:00:00:01"
+    PRINTER = "a4:d7:3c:00:00:02"
+    BASELINE = {
+        LAPTOP: {"ip": "192.168.12.239", "mac": LAPTOP, "hostname": "ai-as-ra.lan", "label": "Win11 GPU Laptop"},
+        PRINTER: {"ip": "192.168.12.171", "mac": PRINTER, "hostname": "epson4849ac.lan", "label": ""},
+    }
+
+    def silent_device(self):
+        """Pretend the device answers none of the questions identify asks."""
+        stack = contextlib.ExitStack()
+        for name in ("clues_from_broadcast", "clues_from_ports", "clues_from_web"):
+            stack.enter_context(mock.patch.object(identify, name, return_value=[]))
+        self.addCleanup(stack.close)
+
+    def known(self, address, neighbors, my_address="192.168.12.128"):
+        with mock.patch.object(inventory, "lookup_maker", return_value="Intel Corporate"):
+            return identify.what_is_known(address, self.BASELINE, neighbors, my_address)
+
+    # --- what_is_known --------------------------------------------------
+
+    def test_a_target_address_brings_its_label_and_name(self):
+        known = self.known("192.168.12.239", {"192.168.12.239": self.LAPTOP})
+        self.assertEqual(known["label"], "Win11 GPU Laptop")
+        self.assertEqual(known["known_name"], "ai-as-ra.lan")
+        self.assertEqual(known["maker"], "Intel Corporate")
+        self.assertTrue(known["is_present"])
+
+    def test_the_label_follows_the_device_to_a_new_address(self):
+        # The router gave the laptop a different address; the baseline still says .239.
+        known = self.known("192.168.12.50", {"192.168.12.50": self.LAPTOP})
+        self.assertEqual(known["label"], "Win11 GPU Laptop")
+        self.assertEqual(known["extra_notes"], ())
+
+    def test_a_device_that_is_off_is_looked_up_by_its_last_address(self):
+        known = self.known("192.168.12.239", {})
+        self.assertEqual(known["label"], "Win11 GPU Laptop")
+        self.assertFalse(known["is_present"])
+
+    def test_a_different_device_at_the_address_does_not_borrow_the_label(self):
+        known = self.known("192.168.12.239", {"192.168.12.239": "aa:bb:cc:00:00:09"})
+        self.assertEqual(known["label"], "")
+        self.assertIn("Win11 GPU Laptop", known["extra_notes"][0])
+        self.assertIn("different device", known["extra_notes"][0])
+
+    def test_this_computer_is_recognized(self):
+        known = self.known("192.168.12.128", {})
+        self.assertTrue(known["is_this_computer"])
+        self.silent_device()
+        item = identify.identify("192.168.12.128", **known)
+        self.assertIn("this computer", item.best_guess)
+
+    # --- the guess and the explanation ------------------------------------
+
+    def test_a_label_you_typed_is_never_answered_with_not_sure_yet(self):
+        self.silent_device()
+        item = identify.identify("192.168.12.239", mac=self.LAPTOP, label="Win11 GPU Laptop")
+        self.assertNotEqual(item.best_guess, "not sure yet")
+        self.assertIn("Win11 GPU Laptop", item.best_guess + " ".join(c.detail for c in item.clues))
+        self.assertIn("You named this device yourself", item.how_to_confirm)
+
+    def test_a_quiet_device_that_is_there_is_explained(self):
+        self.silent_device()
+        item = identify.identify("192.168.12.239", mac=self.LAPTOP, is_present=True)
+        self.assertTrue(any("answered none of HomeWatch's questions" in c.detail for c in item.clues))
+
+    def test_an_address_where_nothing_answers_is_explained(self):
+        self.silent_device()
+        item = identify.identify("192.168.12.239", is_present=False)
+        self.assertTrue(any("nothing answered at this address" in c.detail for c in item.clues))
+
+    def test_a_device_that_answers_gets_no_such_remark(self):
+        self.silent_device()
+        with mock.patch.object(identify, "clues_from_ports",
+                               return_value=[identify.Clue("port", "port 631 is open", "printer", 3)]):
+            item = identify.identify("192.168.12.171", is_present=True)
+        self.assertFalse(any(c.source == "note" for c in item.clues))
+
+    def test_the_maker_is_a_hint(self):
+        (clue,) = identify.clues_from_maker("Intel Corporate")
+        self.assertEqual(clue.suggests, "Windows or Linux computer")
+        self.assertEqual(identify.clues_from_maker("Seiko Epson Corporation")[0].suggests, "Epson printer")
+        self.assertEqual(identify.clues_from_maker("Some Unlisted Company")[0].suggests, "")
+
+    def test_no_maker_means_no_clue(self):
+        for text in ("", "unknown (install mac-vendor-lookup to see makers)", "unknown maker",
+                     "private (randomized) address - often a phone, tablet or laptop",
+                     inventory.THIS_COMPUTER):
+            self.assertEqual(identify.clues_from_maker(text), [], text)
+
+    # --- the whole tool, asked about one address ----------------------------
+
+    def test_asking_about_one_address_shows_your_label(self):
+        self.silent_device()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        (Path(folder.name) / "baseline.json").write_text(json.dumps(self.BASELINE), encoding="utf-8")
+        screen = io.StringIO()
+        with mock.patch.object(common, "DATA_FOLDER", Path(folder.name)), \
+             mock.patch.object(identify, "take_roll_call", return_value={"192.168.12.239": self.LAPTOP}), \
+             mock.patch.object(common, "find_this_computers_address", return_value="192.168.12.128"), \
+             mock.patch.object(inventory, "lookup_maker", return_value="Intel Corporate"), \
+             mock.patch.object(sys, "argv", ["identify", "--target", "192.168.12.239", "--yes"]), \
+             contextlib.redirect_stdout(screen):
+            identify.main()
+        printed = screen.getvalue()
+        self.assertIn("192.168.12.239  Win11 GPU Laptop", printed)
+        self.assertIn("You named it: Win11 GPU Laptop", printed)
+        self.assertIn("Best guess: probably laptop computer", printed)      # the label and the maker agree
+        self.assertIn('your label "Win11 GPU Laptop" contains "laptop"', printed)
+        self.assertIn("its network part was made by Intel Corporate", printed)
+        self.assertNotIn("not sure yet", printed)
+        report = next(Path(folder.name).glob("identify_*.md")).read_text(encoding="utf-8")
+        self.assertIn("**You named it:** Win11 GPU Laptop", report)
 
 
 if __name__ == "__main__":
