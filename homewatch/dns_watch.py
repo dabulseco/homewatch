@@ -5,9 +5,10 @@ WHAT IT DOES
 ------------
 Before a device can talk to anything on the internet, it almost always
 asks a question first: "what is the address for this name?" That
-question is called a DNS lookup. If a Raspberry Pi running Pi-hole
-answers those questions for your home, it also keeps a diary of them:
-which device asked for which name, and when.
+question is called a DNS lookup. If a computer running Pi-hole answers
+those questions for your home, it also keeps a diary of them: which
+device asked for which name, and when. (The book uses a Raspberry Pi;
+any always-on Linux computer that runs Pi-hole does the same job.)
 
 This tool reads that diary and tells you, in plain English:
 
@@ -17,8 +18,8 @@ This tool reads that diary and tells you, in plain English:
     - which devices check in with the same site like clockwork;
     - whether any device asked about a site on YOUR watch list.
 
-HOW TO RUN IT (on the Raspberry Pi, from the HomeWatch folder)
---------------------------------------------------------------
+HOW TO RUN IT (on the computer that runs Pi-hole, from the HomeWatch folder)
+----------------------------------------------------------------------------
     python3 -m homewatch.dns_watch              # the last 24 hours
     python3 -m homewatch.dns_watch --hours 72   # the last three days
     python3 -m homewatch.dns_watch --database /path/to/a/copy.db
@@ -42,13 +43,13 @@ TWO SMALL FILES YOU CAN EDIT (both optional, both in the data folder)
 
 WHAT IT CANNOT SEE
 ------------------
-Only devices that ask the Pi are in the diary. A device that has its
+Only devices that ask Pi-hole are in the diary. A device that has its
 own DNS server built in, or that hides its lookups inside encrypted
-web traffic, never asks the Pi. dns_watch lists the devices it did NOT
-hear from, so you know where the blind spots are.
+web traffic, never asks Pi-hole. dns_watch lists the devices it did
+NOT hear from, so you know where the blind spots are.
 
-IT IS READ-ONLY. It reads one file on the Pi itself and sends nothing
-over the network at all.
+IT IS READ-ONLY. It reads one file on the computer it runs on and
+sends nothing over the network at all.
 """
 
 import argparse
@@ -167,7 +168,7 @@ def read_lookups(database_path: Path, since: int) -> List[Lookup]:
     if not database_path.exists():
         raise SystemExit(
             f"\nCannot find Pi-hole's diary at {database_path}.\n"
-            "dns_watch runs on the Raspberry Pi that runs Pi-hole (Chapter 12).\n"
+            "dns_watch runs on the computer that runs Pi-hole (Chapter 12).\n"
             "If you copied the diary somewhere else, use --database to point to it."
         )
     try:
@@ -389,7 +390,7 @@ def raise_flags(summaries: List[DeviceSummary]) -> List[Flag]:
 
 
 def find_silent_devices(summaries: List[DeviceSummary], baseline_by_address: Dict[str, dict]) -> List[str]:
-    """List inventory devices that never asked the Pi anything: the blind spots."""
+    """List inventory devices that never asked Pi-hole anything: the blind spots."""
     heard_from = {s.address for s in summaries}
     silent = []
     for address, record in sorted(baseline_by_address.items()):
@@ -436,10 +437,10 @@ def write_report(summaries: List[DeviceSummary], flags: List[Flag], silent: List
             any_clockwork = True
     if not any_clockwork:
         lines.append("None found.")
-    lines += ["", "## Devices the Pi did not hear from", "",
-              "These are in your inventory but asked the Pi nothing. They may be switched off, "
+    lines += ["", "## Devices Pi-hole did not hear from", "",
+              "These are in your inventory but asked Pi-hole nothing. They may be switched off, "
               "or they may be using a different DNS server (a blind spot).", ""]
-    lines += [f"- {entry}" for entry in silent] or ["None: every inventory device asked the Pi."]
+    lines += [f"- {entry}" for entry in silent] or ["None: every inventory device asked Pi-hole."]
     path = folder / f"dns_watch_{stamp}.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path

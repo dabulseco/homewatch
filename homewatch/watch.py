@@ -9,7 +9,7 @@ questions, and tells you only about what CHANGED:
     1. Inventory   - is there a device that is not in your baseline?
     2. Port audit  - has a risky door opened that was shut last time?
     3. DNS watch   - did a device do something flagged HIGH or MEDIUM?
-                     (Only on a Raspberry Pi running Pi-hole.)
+                     (Only on a computer running Pi-hole.)
     4. Router      - have this computer's DNS servers changed, or has
                      the router's UPnP service come back on?
 
@@ -22,7 +22,7 @@ HOW TO USE IT (from the HomeWatch folder)
     python3 -m homewatch.watch --setup        # once: confirm permission, save your network
     python3 -m homewatch.watch                # run the checks now
     python3 -m homewatch.watch --test-alert   # send yourself a test alert
-    python3 -m homewatch.watch --schedule     # show the line that makes the Pi run this every day
+    python3 -m homewatch.watch --schedule     # show the line that runs this every day
 
 WHY --setup COMES FIRST
 -----------------------
@@ -207,7 +207,7 @@ def set_up() -> None:
 
 def schedule_line() -> str:
     """
-    Build the line that tells the Pi's built-in scheduler ("cron") to run
+    Build the line that tells the built-in scheduler ("cron") to run
     the checks every day at 03:17. (An odd minute, so it doesn't collide
     with the many jobs that run on the hour.)
 
@@ -247,6 +247,9 @@ def find_newly_open_doors(old_state: dict) -> tuple:
     Only doors rated HIGH or MEDIUM that were NOT open last time become
     alerts, so you are told about changes, not reminded of the same
     finding every day. (The full list is always in the port audit report.)
+
+    The first run is the exception: it lists every HIGH or MEDIUM door
+    once, worded "is open", as the starting point for later comparisons.
     """
     targets = [(address, name) for address, name in port_audit.load_targets_from_baseline()
                if common.is_private_home_address(address)]
@@ -255,12 +258,26 @@ def find_newly_open_doors(old_state: dict) -> tuple:
         findings.extend(port_audit.audit_device(address, name))
     port_audit.write_report(findings, len(targets), datetime.now().strftime("%Y%m%d_%H%M"))
 
+    # On the very first run there is no earlier list to compare with, so
+    # nothing has "changed". Saying "is now open" would be untrue: the door
+    # may have been open for years. The first run reports what it found and
+    # says plainly that this is the starting point.
+    first_run = "open_doors" not in old_state
     open_before = set(old_state.get("open_doors", []))
     open_now = sorted({f"{f.address}|{f.port}" for f in findings if f.level in ("HIGH", "MEDIUM")})
-    alerts = [{"level": f.level, "title": f"Port {f.port} ({f.door_name}) is now open",
-               "detail": f"{f.address} {f.device_name}".strip()}
-              for f in findings
-              if f.level in ("HIGH", "MEDIUM") and f"{f.address}|{f.port}" not in open_before]
+    alerts = []
+    for f in findings:
+        if f.level not in ("HIGH", "MEDIUM") or f"{f.address}|{f.port}" in open_before:
+            continue
+        detail = f"{f.address} {f.device_name}".strip()
+        if f.note:
+            detail += " (the computer HomeWatch runs on; see the note in the port audit report)"
+        if first_run:
+            title = f"Port {f.port} ({f.door_name}) is open"
+            detail += ". First check: recorded as your starting point. You will be alerted again only if this changes."
+        else:
+            title = f"Port {f.port} ({f.door_name}) is now open"
+        alerts.append({"level": f.level, "title": title, "detail": detail})
     return alerts, open_now
 
 

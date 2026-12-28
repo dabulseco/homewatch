@@ -8,14 +8,14 @@ HomeWatch looks and reports. It never logs in to devices, never guesses password
 
 | Tool | Book chapter | What it does | Runs on |
 | --- | --- | --- | --- |
-| `inventory` | Chapter 10, *Know What You Own* | Lists every device on your network, saves a "known good" baseline, and flags new devices | Laptop or Raspberry Pi |
-| `identify` | Chapter 10, *Know What You Own* | Gathers clues about what each device is (its broadcast name and model, signature ports, its web page title) and makes a best guess, with a tip on how to confirm it | Laptop or Raspberry Pi |
-| `port_audit` | Chapter 11, *Find the Open Doors* | Checks each device for 12 risky open ports, led by Android debugging on port 5555, and explains each finding in plain English | Laptop or Raspberry Pi |
-| `router_check` | Chapters 5 and 11 | Checks your router: its open doors, whether UPnP answers, which DNS servers this computer uses; then asks you about the ten router settings from Chapter 5. Never logs in | Laptop or Raspberry Pi |
-| `dns_watch` | Chapter 12, *Watch the Conversations* | Reads your Pi-hole's diary of lookups and reports what each device asked about: new sites, night-time activity, clockwork check-ins, watch-list hits | Raspberry Pi with Pi-hole |
-| `watch` | Chapter 13, *Defend and Keep Defending* | Runs the checks on a schedule and alerts you only to what changed | Raspberry Pi (or laptop) |
-| `defend` | Chapter 13 | Turns the latest findings into a to-do list and walks you through it; every action needs a yes | Laptop or Raspberry Pi |
-| `dashboard` | Chapter 13 | Writes everything to one web page | Laptop or Raspberry Pi |
+| `inventory` | Chapter 10, *Know What You Own* | Lists every device on your network, saves a "known good" baseline, and flags new devices | Laptop or monitoring computer |
+| `identify` | Chapter 10, *Know What You Own* | Gathers clues about what each device is (its broadcast name and model, signature ports, its web page title) and makes a best guess, with a tip on how to confirm it | Laptop or monitoring computer |
+| `port_audit` | Chapter 11, *Find the Open Doors* | Checks each device for 12 risky open ports, led by Android debugging on port 5555, and explains each finding in plain English | Laptop or monitoring computer |
+| `router_check` | Chapters 5 and 11 | Checks your router: its open doors, whether UPnP answers, which DNS servers this computer uses; then asks you about the ten router settings from Chapter 5. Never logs in | Laptop or monitoring computer |
+| `dns_watch` | Chapter 12, *Watch the Conversations* | Reads your Pi-hole's diary of lookups and reports what each device asked about: new sites, night-time activity, clockwork check-ins, watch-list hits | A computer running Pi-hole |
+| `watch` | Chapter 13, *Defend and Keep Defending* | Runs the checks on a schedule and alerts you only to what changed | Monitoring computer (or laptop) |
+| `defend` | Chapter 13 | Turns the latest findings into a to-do list and walks you through it; every action needs a yes | Laptop or monitoring computer |
+| `dashboard` | Chapter 13 | Writes everything to one web page | Laptop or monitoring computer |
 | `explain` | Chapter 13 (optional) | Asks an AI model on your own computer (Ollama) to explain a report | Laptop |
 
 
@@ -36,6 +36,16 @@ HomeWatch looks and reports. It never logs in to devices, never guesses password
   ```
   python3 -m pip install mac-vendor-lookup
   ```
+
+  **On Linux** (recent Ubuntu, Debian and Raspberry Pi OS) that command is refused with a message that begins `error: externally-managed-environment`. The system is protecting its own copy of Python. Give HomeWatch a private one instead. From the HomeWatch folder:
+
+  ```
+  python3 -m venv .venv
+  .venv/bin/pip install mac-vendor-lookup
+  .venv/bin/python -m homewatch.inventory
+  ```
+
+  The first line makes a private set of Python tools in a folder named `.venv`, inside the HomeWatch folder. The second installs the package there and nowhere else. From then on, type `.venv/bin/python` wherever these pages say `python3`. If the first line says that `venv` is missing, run `sudo apt install python3-venv` and try again.
 
 ## How to run it
 
@@ -75,9 +85,9 @@ python3 -m homewatch.port_audit --target 192.168.1.40   # check one device
 
 On Windows, type `python` instead of `python3`.
 
-## On the Raspberry Pi (Chapters 12 and 13)
+## On the monitoring computer (Chapters 12 and 13)
 
-Once a Raspberry Pi runs Pi-hole on your network (Chapter 12 walks through it):
+The book uses a Raspberry Pi. Any always-on Linux computer that runs Pi-hole does the same job. Once one is running on your network (Chapter 12 walks through it):
 
 ```
 python3 -m homewatch.dns_watch            # what did each device ask about in the last 24 hours?

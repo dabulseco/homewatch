@@ -266,6 +266,12 @@ def save_baseline(devices: List[Device], old_baseline: Dict[str, dict]) -> None:
     for device in devices:
         record = asdict(device)
         previous = old_baseline.get(device.mac, {})
+        earlier_mac = earlier_address_of_this_computer(device, old_baseline)
+        if earlier_mac:
+            # This computer, under the hardware address it had before:
+            # carry its label over and drop the out-of-date entry.
+            previous = old_baseline[earlier_mac]
+            merged.pop(earlier_mac, None)
         record["label"] = previous.get("label", "")
         record["first_seen"] = previous.get("first_seen", device.first_seen)
         record["notes"] = []  # Notes are recalculated on every run.
@@ -342,19 +348,135 @@ def take_inventory(network_text: Optional[str] = None) -> List[Device]:
 
     # This computer, when its own table leaves it out (as Windows and Linux do): add it by hand.
     if my_address in addresses_in_network and my_address not in arp_table:
-        devices.append(Device(ip=my_address, mac=this_computers_mac(), hostname=my_name,
+        devices.append(Device(ip=my_address, mac=this_computers_mac(my_address), hostname=my_name,
                               maker=THIS_COMPUTER, first_seen=now, last_seen=now))
     return devices
 
 
-def this_computers_mac() -> str:
+# A hardware address standing on its own: six two-digit parts joined by ":"
+# or "-", with nothing longer attached. (The system listings also contain
+# longer codes built the same way, and those must not be mistaken for one.)
+WHOLE_MAC_PATTERN = r"(?<![0-9A-Fa-f:-])((?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2})(?![0-9A-Fa-f:-])"
+
+
+def find_adapter_mac(listing: str, my_address: str) -> str:
     """
-    This computer's own hardware address, as Python reports it.
-    (If the computer uses a private Wi-Fi address, this may be a different
-    one; that's fine, it is only used to recognize this computer next time.)
+    Read the operating system's list of network adapters and return the
+    hardware address of the adapter that holds `my_address`.
+
+    Returns "" if no adapter in the listing holds that address.
+
+    All three systems print the list the same general way: one block per
+    adapter, where the block's first line starts at the left edge and
+    its detail lines are indented. Inside a block, the hardware address
+    comes before the addresses the adapter holds:
+
+        Windows `ipconfig /all`:
+            Wireless LAN adapter Wi-Fi:
+               Physical Address. . . . . . . . . : 4C-0F-3E-3C-71-C5
+               IPv4 Address. . . . . . . . . . . : 192.168.1.37(Preferred)
+        macOS `ifconfig`:
+            en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+                ether a4:2b:b0:01:02:03
+                inet 192.168.1.37 netmask 0xffffff00 broadcast 192.168.1.255
+        Linux `ip addr`:
+            2: wlan0: <BROADCAST,MULTICAST,UP> mtu 1500
+                link/ether a4:2b:b0:01:02:03 brd ff:ff:ff:ff:ff:ff
+                inet 192.168.1.37/24 brd 192.168.1.255 scope global wlan0
+
+    So we do not need to understand the words (which differ by system
+    and by language). We only split the text into blocks, find the block
+    that mentions our address, and take the first hardware address in it.
     """
+    if not my_address:
+        return ""
+    # Our address as a whole: "192.168.1.3" must not match inside "192.168.1.37".
+    address_pattern = r"(?<![\d.])" + re.escape(my_address) + r"(?![\d.]*\d)"
+
+    blocks, current = [], []
+    for line in listing.splitlines():
+        starts_a_block = bool(line) and not line[0].isspace()
+        if starts_a_block and current:
+            blocks.append("\n".join(current))
+            current = []
+        current.append(line)
+    if current:
+        blocks.append("\n".join(current))
+
+    for block in blocks:
+        if not re.search(address_pattern, block):
+            continue
+        for raw_mac in re.findall(WHOLE_MAC_PATTERN, block):
+            mac = normalize_mac(raw_mac)
+            if is_real_device_mac(mac):
+                return mac
+    return ""
+
+
+def this_computers_mac(my_address: str = "") -> str:
+    """
+    The hardware address of the network adapter this computer uses on
+    the home network.
+
+    WHY THIS NEEDS CARE: a computer can have several network adapters,
+    and not all of them are real. A laptop has Wi-Fi and often a cable
+    socket; a Windows computer that runs virtual machines or Linux tools
+    also has "virtual" adapters that exist only in software. Python's
+    quick answer (uuid.getnode) returns whichever adapter it meets
+    first. On Windows that is often a virtual one, so the inventory
+    recorded an address no other device on the network could see.
+
+    So we ask the operating system to list its adapters and pick the one
+    that holds `my_address`, this computer's address on the home
+    network. If the list cannot be read, we fall back to Python's quick
+    answer. Either way the address is only used to recognize this
+    computer next time; nothing is sent anywhere.
+    """
+    if platform.system() == "Windows":
+        commands = [["ipconfig", "/all"]]
+    else:
+        commands = [["ip", "addr"], ["ifconfig"]]   # Linux first, then macOS (and older Linux).
+
+    for command in commands:
+        try:
+            result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=15)
+        except (OSError, subprocess.TimeoutExpired):
+            continue  # That command isn't available here; try the next one.
+        mac = find_adapter_mac(result.stdout, my_address)
+        if mac:
+            return mac
+
+    # Fallback: Python's quick answer, written the same way as every other address.
     number = uuid.getnode()
     return ":".join(f"{(number >> shift) & 0xff:02x}" for shift in range(40, -1, -8))
+
+
+def earlier_address_of_this_computer(device: Device, baseline: Dict[str, dict]) -> str:
+    """
+    If `device` is this computer and the baseline holds this computer
+    under a DIFFERENT hardware address, return that earlier address.
+    Otherwise return "".
+
+    WHY: a computer's hardware address can change. Phones and laptops
+    use "private" Wi-Fi addresses that are replaced from time to time,
+    and versions of HomeWatch before 0.3.5 could record a Windows
+    computer under a virtual adapter's address. Without this check, the
+    computer you are sitting at would be reported as a NEW device.
+
+    The earlier entry must be marked "this computer" AND share this
+    computer's name or network address, so that an entry written by
+    some other computer is never taken for this one.
+    """
+    if device.maker != THIS_COMPUTER or device.mac in baseline:
+        return ""
+    for mac, record in baseline.items():
+        if record.get("maker") != THIS_COMPUTER:
+            continue
+        same_name = bool(device.hostname) and record.get("hostname") == device.hostname
+        same_place = record.get("ip") == device.ip
+        if same_name or same_place:
+            return mac
+    return ""
 
 
 def compare_with_baseline(devices: List[Device], baseline: Dict[str, dict]) -> List[Device]:
@@ -365,7 +487,7 @@ def compare_with_baseline(devices: List[Device], baseline: Dict[str, dict]) -> L
     """
     new_devices = []
     for device in devices:
-        known = baseline.get(device.mac)
+        known = baseline.get(device.mac) or baseline.get(earlier_address_of_this_computer(device, baseline))
         if known:
             device.label = known.get("label", "")
             device.first_seen = known.get("first_seen", device.first_seen)

@@ -243,6 +243,32 @@ class PortCheckTests(unittest.TestCase):
         self.assertEqual(len(adb), 1)
         self.assertEqual(adb[0].level, "HIGH")
 
+    def audit_pretend_device(self, this_computer_is: str) -> list:
+        """Audit a pretend device at 127.0.0.1 while HomeWatch believes its own address is `this_computer_is`."""
+        device = PretendDevice(5555)
+        try:
+            with mock.patch.object(port_audit, "this_computers_address", return_value=this_computer_is):
+                return port_audit.audit_device("127.0.0.1", "pretend TV")
+        finally:
+            device.stop()
+
+    def test_a_door_on_this_computer_carries_a_note(self):
+        """A computer checking itself is not stopped by its own firewall; the finding must say so."""
+        findings = self.audit_pretend_device(this_computer_is="127.0.0.1")
+        self.assertTrue(findings)
+        self.assertTrue(all(f.note == port_audit.THIS_COMPUTER_NOTE for f in findings))
+
+    def test_a_door_on_another_device_carries_no_note(self):
+        findings = self.audit_pretend_device(this_computer_is="192.168.1.23")
+        self.assertTrue(findings)
+        self.assertTrue(all(f.note == "" for f in findings))
+
+    def test_port_8080_is_not_called_a_web_page_for_certain(self):
+        """HomeWatch only knocks on the door. An open port 8080 is often a web page, but not always."""
+        door = next(d for d in port_audit.DOORS_TO_CHECK if d.port == 8080)
+        self.assertTrue(door.meaning.startswith("Something answers on this port."))
+        self.assertIn("If nothing appears", door.advice)
+
 
 class IdentifyUsesWhatYouAlreadyKnowTests(unittest.TestCase):
     """

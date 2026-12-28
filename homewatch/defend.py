@@ -93,7 +93,8 @@ def todo_from_open_doors() -> List[TodoItem]:
             level=finding["level"],
             title=f"Port {finding['port']} ({finding['door_name']}) is open on "
                   f"{finding['address']} {finding['device_name']}".strip(),
-            why=finding["meaning"],
+            # Reports saved before version 0.3.5 have no "note", hence .get().
+            why=" ".join(part for part in (finding["meaning"], finding.get("note", "")) if part),
             steps=[finding["advice"]],
             address=finding["address"], port=finding["port"]))
     return items
@@ -292,9 +293,9 @@ def block_site(name: str, ask=input) -> bool:
         print(f"'{name}' does not look like a site name (for example ads.example.com). Nothing was changed.")
         return False
     if not shutil.which("pihole"):
-        print("Pi-hole's command was not found on this computer. Run this on the Raspberry Pi (Chapter 12).")
+        print("Pi-hole's command was not found on this computer. Run this on the computer that runs Pi-hole (Chapter 12).")
         return False
-    print(f"\nThis will add {name} to your Pi-hole's block list. Every device using the Pi")
+    print(f"\nThis will add {name} to your Pi-hole's block list. Every device using Pi-hole")
     print(f"will stop being able to reach it. To undo:  pihole deny remove {name}")
     if ask("Type YES to block it: ").strip().upper() != "YES":
         print("Nothing was changed.")

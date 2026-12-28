@@ -41,8 +41,8 @@ FOUR SAFETY RULES
    impossible, which is one more reason for rule 2.
 
 A small Raspberry Pi is not powerful enough for this. Run it on your
-laptop: copy the report files from the Pi's data folder, or explain
-the reports your laptop made itself.
+laptop: copy the report files from the monitoring computer's data
+folder, or explain the reports your laptop made itself.
 """
 
 import argparse

@@ -691,5 +691,127 @@ class ThisComputerTests(unittest.TestCase):
         self.assertTrue(inventory.THIS_COMPUTER.startswith("this computer"))
 
 
+class ThisComputersHardwareAddressTests(unittest.TestCase):
+    """
+    A Windows laptop once recorded itself under the hardware address of a
+    virtual network adapter, 00:15:5d:..., that exists only in software.
+    Every other device on the network saw the laptop's Wi-Fi card instead.
+    HomeWatch must report the adapter that is actually on the home network.
+    """
+
+    WINDOWS = (
+        "Windows IP Configuration\n"
+        "\n"
+        "Ethernet adapter vEthernet (Default Switch):\n"
+        "\n"
+        "   Description . . . . . . . . . . . : Hyper-V Virtual Ethernet Adapter\n"
+        "   Physical Address. . . . . . . . . : 00-15-5D-7A-A2-43\n"
+        "   IPv4 Address. . . . . . . . . . . : 172.28.112.1(Preferred)\n"
+        "\n"
+        "Wireless LAN adapter Wi-Fi:\n"
+        "\n"
+        "   Description . . . . . . . . . . . : Intel(R) Wi-Fi 6E AX211 160MHz\n"
+        "   Physical Address. . . . . . . . . : 4C-0F-3E-3C-71-C5\n"
+        "   Link-local IPv6 Address . . . . . : fe80::12:34:56:78:9a:bc%12(Preferred)\n"
+        "   IPv4 Address. . . . . . . . . . . : 192.168.12.239(Preferred)\n"
+        "   Default Gateway . . . . . . . . . : 192.168.12.1\n"
+        "   DHCPv6 Client DUID. . . . . . . . : 00-01-00-01-2C-5B-9A-11-4C-0F-3E-3C-71-C5\n"
+    )
+    MACOS = (
+        "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+        "\tinet 127.0.0.1 netmask 0xff000000\n"
+        "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+        "\tether 6e:4c:3e:cd:bb:f6\n"
+        "\tinet 192.168.12.128 netmask 0xffffff00 broadcast 192.168.12.255\n"
+        "bridge0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+        "\tether 36:a8:f1:22:33:44\n"
+    )
+    LINUX = (
+        "1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN\n"
+        "    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n"
+        "    inet 127.0.0.1/8 scope host lo\n"
+        "2: enp0s31f6: <NO-CARRIER,BROADCAST,MULTICAST,UP> mtu 1500 qdisc fq_codel state DOWN\n"
+        "    link/ether 54:05:db:11:22:33 brd ff:ff:ff:ff:ff:ff\n"
+        "3: wlp0s20f3: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP\n"
+        "    link/ether dc:46:28:d6:5f:42 brd ff:ff:ff:ff:ff:ff\n"
+        "    inet 192.168.12.34/24 brd 192.168.12.255 scope global noprefixroute wlp0s20f3\n"
+    )
+
+    def test_windows_gives_the_wifi_card_not_the_virtual_adapter(self):
+        self.assertEqual(inventory.find_adapter_mac(self.WINDOWS, "192.168.12.239"), "4c:0f:3e:3c:71:c5")
+
+    def test_mac_and_linux_listings_are_read_the_same_way(self):
+        self.assertEqual(inventory.find_adapter_mac(self.MACOS, "192.168.12.128"), "6e:4c:3e:cd:bb:f6")
+        self.assertEqual(inventory.find_adapter_mac(self.LINUX, "192.168.12.34"), "dc:46:28:d6:5f:42")
+
+    def test_the_address_must_match_whole(self):
+        # 192.168.12.23 is not this computer just because 192.168.12.239 begins the same way.
+        self.assertEqual(inventory.find_adapter_mac(self.WINDOWS, "192.168.12.23"), "")
+        self.assertEqual(inventory.find_adapter_mac(self.LINUX, "192.168.12.3"), "")
+        self.assertEqual(inventory.find_adapter_mac(self.MACOS, "10.0.0.5"), "")
+        self.assertEqual(inventory.find_adapter_mac(self.WINDOWS, ""), "")
+
+    def test_the_inventory_uses_the_adapter_on_the_home_network(self):
+        listing = mock.Mock(stdout=self.WINDOWS)
+        with mock.patch.object(inventory.platform, "system", return_value="Windows"), \
+                mock.patch.object(inventory.subprocess, "run", return_value=listing):
+            self.assertEqual(inventory.this_computers_mac("192.168.12.239"), "4c:0f:3e:3c:71:c5")
+
+    def test_without_a_listing_it_still_answers(self):
+        with mock.patch.object(inventory.subprocess, "run", side_effect=FileNotFoundError):
+            answer = inventory.this_computers_mac("192.168.12.239")
+        self.assertRegex(answer, r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$")
+
+
+class ThisComputerKeepsItsLabelTests(unittest.TestCase):
+    """
+    When this computer's hardware address changes (a new private Wi-Fi
+    address, or the virtual-adapter mistake above being corrected), it
+    must not be reported as a NEW device, and the label you typed for
+    it must follow it.
+    """
+
+    OLD_BASELINE = {
+        "00:15:5d:7a:a2:43": {"ip": "192.168.12.239", "mac": "00:15:5d:7a:a2:43", "hostname": "AI-as-RA_dabRTM",
+                              "maker": inventory.THIS_COMPUTER, "label": "Win11 GPU Laptop",
+                              "first_seen": "2026-12-28T11:49"},
+        "64:67:72:f6:b1:9c": {"ip": "192.168.12.1", "mac": "64:67:72:f6:b1:9c", "hostname": "tmo-g4se.lan",
+                              "maker": "unknown", "label": "Gateway", "first_seen": "2026-12-28T11:49"},
+    }
+
+    def this_computer_now(self) -> inventory.Device:
+        return inventory.Device(ip="192.168.12.239", mac="4c:0f:3e:3c:71:c5", hostname="AI-as-RA_dabRTM",
+                                maker=inventory.THIS_COMPUTER)
+
+    def test_this_computer_is_not_reported_as_new(self):
+        device = self.this_computer_now()
+        new = inventory.compare_with_baseline([device], self.OLD_BASELINE)
+        self.assertEqual(new, [])
+        self.assertEqual(device.label, "Win11 GPU Laptop")
+        self.assertEqual(device.first_seen, "2026-12-28T11:49")
+
+    def test_saving_replaces_the_out_of_date_entry_and_keeps_the_label(self):
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(common, "DATA_FOLDER", Path(folder)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            inventory.save_baseline([self.this_computer_now()], self.OLD_BASELINE)
+            saved = inventory.load_baseline()
+        self.assertNotIn("00:15:5d:7a:a2:43", saved)
+        self.assertEqual(saved["4c:0f:3e:3c:71:c5"]["label"], "Win11 GPU Laptop")
+        self.assertEqual(saved["64:67:72:f6:b1:9c"]["label"], "Gateway")     # Other devices are untouched.
+
+    def test_an_entry_written_by_a_different_computer_is_not_taken_for_this_one(self):
+        other = {"aa:bb:cc:00:11:22": {"ip": "192.168.12.50", "mac": "aa:bb:cc:00:11:22", "hostname": "Some-Other-PC",
+                                       "maker": inventory.THIS_COMPUTER, "label": "Office PC"}}
+        device = self.this_computer_now()
+        self.assertEqual(inventory.compare_with_baseline([device], other), [device])
+        self.assertEqual(device.label, "")
+
+    def test_an_ordinary_device_is_never_matched_this_way(self):
+        stranger = inventory.Device(ip="192.168.12.239", mac="4c:0f:3e:3c:71:c5", hostname="AI-as-RA_dabRTM",
+                                    maker="Intel Corporate")
+        self.assertEqual(inventory.compare_with_baseline([stranger], self.OLD_BASELINE), [stranger])
+
+
 if __name__ == "__main__":
     unittest.main()

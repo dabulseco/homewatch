@@ -10,6 +10,8 @@ real data folder. Each test works in a temporary folder that is thrown
 away afterward, with a small pretend Pi-hole diary made on the spot.
 """
 
+import contextlib
+import io
 import json
 import sqlite3
 import tempfile
@@ -124,7 +126,7 @@ class DnsWatchTests(TemporaryDataFolder):
         diary = self.make_diary([(now - 60, "192.168.1.20", "tv.example.com", 2)])
         dns_watch.run(hours=24, database_path=diary)
         report = json.loads(next(self.data.glob("dns_watch_*.json")).read_text())
-        self.assertEqual(report["silent"], ["192.168.1.10 Laptop"])   # the laptop never asked the Pi
+        self.assertEqual(report["silent"], ["192.168.1.10 Laptop"])   # the laptop never asked Pi-hole
         self.assertTrue(report["learning"])
         self.assertTrue(next(self.data.glob("dns_watch_*.md")).exists())
 
@@ -157,6 +159,60 @@ class WatchTests(TemporaryDataFolder):
         watch.record_alert("HIGH", "second", "")
         self.assertEqual([alert["title"] for alert in watch.load_alerts()], ["second", "first"])
 
+    def run_checks_with(self, open_doors: list) -> list:
+        """Run the scheduled checks on a pretend network in which `open_doors` are the open doors found."""
+        pretend_audit = lambda address, name="": [door for door in open_doors if door.address == address]
+        with mock.patch.object(watch.inventory, "take_inventory", return_value=[]), \
+             mock.patch.object(watch.port_audit, "audit_device", side_effect=pretend_audit), \
+             mock.patch.object(watch.dns_watch, "PIHOLE_DATABASE", self.data / "no-pihole-here.db"), \
+             mock.patch.object(watch, "find_router_changes", return_value=([], {})), \
+             contextlib.redirect_stdout(io.StringIO()):
+            return watch.run_checks()
+
+    def test_the_first_run_says_open_not_now_open(self):
+        """
+        On the first run nothing has changed: a door found open may have been
+        open for years. The alert must say so, not claim it has just opened.
+        """
+        self.write_baseline()
+        watch.save_json(watch.SETTINGS_FILE, {"network": "192.168.1.0/24", "permission_confirmed": "2026-12-21T10:00"})
+        open_door = watch.port_audit.Finding("192.168.1.20", "Living room TV", 445,
+                                             "Windows / network file sharing (SMB)", "MEDIUM", "meaning", "advice")
+        first = self.run_checks_with([open_door])
+        self.assertEqual([alert["title"] for alert in first], ["Port 445 (Windows / network file sharing (SMB)) is open"])
+        self.assertIn("starting point", first[0]["detail"])
+        self.assertEqual(self.run_checks_with([open_door]), [])     # The next day: nothing changed, so no alert.
+
+    def test_a_door_that_opens_later_says_now_open(self):
+        self.write_baseline()
+        watch.save_json(watch.SETTINGS_FILE, {"network": "192.168.1.0/24", "permission_confirmed": "2026-12-21T10:00"})
+        self.assertEqual(self.run_checks_with([]), [])               # First run: every risky door shut.
+        open_door = watch.port_audit.Finding("192.168.1.20", "Living room TV", 5555, "Android debugging (ADB)",
+                                             "HIGH", "meaning", "advice")
+        later = self.run_checks_with([open_door])
+        self.assertEqual([alert["title"] for alert in later], ["Port 5555 (Android debugging (ADB)) is now open"])
+        self.assertNotIn("starting point", later[0]["detail"])
+
+    def test_an_alert_about_this_computer_says_so(self):
+        self.write_baseline()
+        watch.save_json(watch.SETTINGS_FILE, {"network": "192.168.1.0/24", "permission_confirmed": "2026-12-21T10:00"})
+        own_door = watch.port_audit.Finding("192.168.1.10", "Laptop", 445, "Windows / network file sharing (SMB)",
+                                            "MEDIUM", "meaning", "advice", watch.port_audit.THIS_COMPUTER_NOTE)
+        first = self.run_checks_with([own_door])
+        self.assertIn("the computer HomeWatch runs on", first[0]["detail"])
+
+    def test_the_audit_report_carries_the_note_about_this_computer(self):
+        own_door = watch.port_audit.Finding("192.168.1.10", "Laptop", 445, "Windows / network file sharing (SMB)",
+                                            "MEDIUM", "meaning", "advice", watch.port_audit.THIS_COMPUTER_NOTE)
+        other_door = watch.port_audit.Finding("192.168.1.20", "TV", 80, "Web page (unencrypted)", "INFO", "meaning", "advice")
+        with contextlib.redirect_stdout(io.StringIO()):
+            watch.port_audit.write_report([own_door, other_door], 2, "20261228_1700")
+        report = (self.data / "port_audit_20261228_1700.md").read_text(encoding="utf-8")
+        self.assertEqual(report.count("**Note:**"), 1)               # Only the finding on this computer has one.
+        self.assertIn("run the audit from another computer", report)
+        saved = json.loads((self.data / "port_audit_20261228_1700.json").read_text(encoding="utf-8"))
+        self.assertEqual([bool(item["note"]) for item in saved], [True, False])
+
     def test_a_newly_open_door_is_alerted_once_not_every_day(self):
         """Run the scheduled checks twice with a pretend network: the open door alerts only the first time."""
         self.write_baseline()
@@ -170,7 +226,7 @@ class WatchTests(TemporaryDataFolder):
              mock.patch.object(watch, "find_router_changes", return_value=([], {})):
             first = watch.run_checks()
             second = watch.run_checks()
-        self.assertEqual([alert["title"] for alert in first], ["Port 5555 (Android debugging (ADB)) is now open"])
+        self.assertEqual([alert["title"] for alert in first], ["Port 5555 (Android debugging (ADB)) is open"])
         self.assertEqual(second, [])
 
     def test_schedule_line_runs_the_watch_tool_daily(self):

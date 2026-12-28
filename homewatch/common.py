@@ -313,7 +313,7 @@ def confirm_permission(skip_question: bool = False) -> None:
     Ask the person running the tool to confirm they own this network or
     have permission to test it. Stops the program if they do not agree.
 
-    `skip_question=True` is used by scheduled runs on a Raspberry Pi,
+    `skip_question=True` is used by scheduled runs on the monitoring computer,
     where the owner already confirmed when setting it up.
     """
     if skip_question:

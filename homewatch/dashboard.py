@@ -19,14 +19,14 @@ HOW TO RUN IT (from the HomeWatch folder)
 
 ABOUT --serve
 -------------
-On a laptop you can simply open data/dashboard.html. A Raspberry Pi
-usually has no screen, so --serve makes the Pi hand the page to a
-browser on another device in your home, at an address it prints, for
-example http://192.168.1.50:8484
+On a laptop you can simply open data/dashboard.html. A monitoring
+computer (a Raspberry Pi, say) usually has no screen, so --serve makes
+it hand the page to a browser on another device in your home, at an
+address it prints, for example http://192.168.1.50:8484
 
-Be clear about what that means: while --serve is running, the Pi has
-one extra open door (port 8484). HomeWatch keeps that door as small
-as it can:
+Be clear about what that means: while --serve is running, that
+computer has one extra open door (port 8484). HomeWatch keeps that
+door as small as it can:
     - it answers only devices with private home addresses;
     - it answers only when the browser asked for this computer by its
       own address or name (this stops a web page somewhere else from
@@ -140,7 +140,8 @@ def build_page() -> str:
                     safe(record.get("maker")), safe(mac), safe(record.get("first_seen"))]
                    for mac, record in sorted(baseline.items(), key=lambda pair: pair[1].get("ip", ""))]
     door_rows = [[level_cell(f["level"]), safe(f"{f['address']} {f['device_name']}"),
-                  safe(f"{f['port']} - {f['door_name']}"), safe(f["advice"])] for f in doors]
+                  safe(f"{f['port']} - {f['door_name']}"),
+                  safe(" ".join(part for part in (f["advice"], f.get("note", "")) if part))] for f in doors]
     dns_rows = [[safe(f"{d['address']} {d['label']}"), safe(d["lookups"]), safe(d["blocked"]),
                  safe(d["site_count"]), safe(len(d["new_sites"])), safe(", ".join(d["busiest_sites"]))]
                 for d in sorted(dns_report.get("devices", []), key=lambda d: -d["lookups"])]
@@ -169,7 +170,7 @@ Last scheduled check: {safe(last_run)}. Everything here stays on your own networ
 
 <h2>Conversations (latest DNS watch)</h2>
 {table(["Device", "Lookups", "Blocked", "Different sites", "New sites", "Busiest sites"], dns_rows,
-       "No DNS watch report yet. This needs the Raspberry Pi and Pi-hole (Chapter 12).")}
+       "No DNS watch report yet. This needs a computer running Pi-hole (Chapter 12).")}
 
 <h2>Known devices (your baseline)</h2>
 {table(["Address", "Name", "Maker", "Hardware address", "First seen"], device_rows, "No baseline yet. Run the inventory (Chapter 10).")}

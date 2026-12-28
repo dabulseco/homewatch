@@ -94,7 +94,7 @@ DOORS_TO_CHECK = [
              "Usually a camera or video recorder. Some let anyone on the network watch without a password.",
              "Check the camera's settings for a stream password, update its firmware, and keep cameras on a separate network (Chapter 6)."),
     DoorInfo(22, "Secure remote login (SSH)", "INFO",
-             "Someone can try to log in remotely. Normal on computers, storage drives and a Raspberry Pi you set up.",
+             "Someone can try to log in remotely. Normal on computers, storage drives and a monitoring computer you set up.",
              "If you didn't expect it, find out why it is on. If you did, use a strong password or a key."),
     DoorInfo(80, "Web page (unencrypted)", "INFO",
              "The device has a web page, often its settings page.",
@@ -103,8 +103,9 @@ DOORS_TO_CHECK = [
              "The device has a secure web page, often its settings page.",
              "Normal for routers and many devices. Make sure the admin password is not the default."),
     DoorInfo(8080, "Web page (alternative port)", "INFO",
-             "A second web page, often a settings or camera page.",
-             "Find out what it is. Make sure any admin password is not the default."),
+             "Something answers on this port. It is often a second web page, such as a settings or camera page.",
+             "Open it in a browser to see. If nothing appears, it is a service meant for the device's own use. "
+             "If a page does appear, make sure its admin password is not the default."),
 ]
 
 
@@ -151,19 +152,43 @@ class Finding:
     level: str
     meaning: str
     advice: str
+    note: str = ""  # Something the reader should know before acting on this finding.
+
+
+# Added to every finding on the computer HomeWatch itself runs on.
+#
+# WHY: a firewall stands between a computer and OTHER devices. When a
+# computer knocks on its own doors, the knock never passes through the
+# firewall, so a door can answer here and still be shut to everyone
+# else. (Seen in testing: a Windows laptop reported its own file-sharing
+# door open, while the same door was shut when checked from another
+# computer.) The finding is still worth showing, but it must not be
+# read as proof that the rest of the network can reach that door.
+THIS_COMPUTER_NOTE = ("This is the computer HomeWatch ran on. A computer checking itself is not stopped by its own "
+                      "firewall, so this door may be shut to every other device. To be sure, run the audit "
+                      "from another computer.")
+
+
+def this_computers_address() -> str:
+    """This computer's address on the home network, or "" if it has none just now."""
+    try:
+        return common.find_this_computers_address()
+    except OSError:
+        return ""
 
 
 def audit_device(address: str, device_name: str = "") -> List[Finding]:
     """Check every door in DOORS_TO_CHECK on one device; return the open ones."""
     findings = []
     adb_answer = None
+    note = THIS_COMPUTER_NOTE if address == this_computers_address() else ""
     for door in DOORS_TO_CHECK:
         answer = check_door(address, door.port)
         if door.port == 5555:
             adb_answer = answer
         if answer == OPEN:
             findings.append(Finding(address, device_name, door.port, door.name,
-                                    door.level, door.meaning, door.advice))
+                                    door.level, door.meaning, door.advice, note))
     # Port 5555 gets an extra line either way, because it is the book's main example.
     if adb_answer == CLOSED:
         print(f"   {address}: Android debugging (5555) is CLOSED - proven shut.")
@@ -201,6 +226,8 @@ def write_report(findings: List[Finding], checked: int, stamp: str) -> None:
         lines += [f"## [{f.level}] {f.address} {f.device_name} - port {f.port}: {f.door_name}", "",
                   f"**What it means:** {f.meaning}", "",
                   f"**What to do:** {f.advice}", ""]
+        if f.note:
+            lines += [f"**Note:** {f.note}", ""]
     report_path = folder / f"port_audit_{stamp}.md"
     report_path.write_text("\n".join(lines), encoding="utf-8")
     print(f"\nReport saved to {report_path}")
@@ -245,6 +272,11 @@ def main() -> None:
         print(f"\n  !! {f.address} {f.device_name}: port {f.port} ({f.door_name}) is OPEN")
         print(f"     {f.meaning}")
         print(f"     What to do: {f.advice}")
+
+    on_this_computer = [f for f in findings if f.note]
+    if on_this_computer:
+        print(f"\nNote: {len(on_this_computer)} of these open doors are on this computer itself.")
+        print(f"      {THIS_COMPUTER_NOTE}")
 
     write_report(findings, len(allowed), datetime.now().strftime("%Y%m%d_%H%M"))
 

@@ -2,6 +2,19 @@
 
 All notable changes to HomeWatch. Dates are in year-month-day form.
 
+## 0.3.5 (2026-12-28) - found by testing on Linux and Windows
+
+Everything here came from running 0.3.4 on real machines: a Linux laptop set up as the monitoring computer, and a Windows 11 laptop.
+
+- **Windows: the inventory recorded the wrong hardware address for the computer it runs on.** A Windows computer that has virtual network adapters (from virtual machines or Linux tools) was listed under one of those, an address beginning `00:15:5d`, which no other device on the network ever sees. HomeWatch now asks the system for its list of adapters and uses the one that holds this computer's address on the home network. The same method is used on Mac and Linux.
+- **This computer keeps its label when its hardware address changes.** If your baseline holds this computer under an earlier address (the Windows mistake above, or a private Wi-Fi address that has since been replaced), the inventory no longer reports the computer you are sitting at as NEW. Your label moves to the new entry and the out-of-date entry is removed the next time the baseline is saved.
+- **Port audit: a note on doors found on this computer itself.** A computer checking itself is not stopped by its own firewall, so a door can answer here and still be shut to every other device. Findings on the computer HomeWatch ran on now carry a note saying so, on screen, in the report, in the to-do list and on the dashboard. The true test is an audit run from another computer.
+- **Port 8080 is no longer called a web page for certain.** HomeWatch only knocks on the door and names it from its number. The report now says "Something answers on this port. It is often a second web page" and tells you to open it in a browser to see; if nothing appears, it is a service meant for the device's own use.
+- **`watch`: the first run says "is open", not "is now open".** On its first run there is nothing to compare with, so nothing has changed. Risky doors found then are listed once, as your starting point, and you are alerted again only if something changes. Later runs still say "is now open" for a door that was shut last time.
+- **Wording: "the Raspberry Pi" is now "the computer that runs Pi-hole" or "the monitoring computer".** Any always-on Linux computer does the job. The DNS watch report's section "Devices the Pi did not hear from" is now "Devices Pi-hole did not hear from".
+- **README: installing the optional maker list on Linux.** Recent Ubuntu, Debian and Raspberry Pi OS refuse the plain `pip install` command. The README now gives three lines that use a private environment instead.
+- Reports saved by earlier versions keep working. 16 new self-checks, 148 in all. None touches a real network.
+
 ## 0.3.4 (2026-12-24) - identify uses what you already know
 
 - `identify --target <address>` used to look at the address alone. It ignored your baseline, so a device you had already named still came back as "(no name)" and "not sure yet". It now looks the device up in your baseline whichever way you ask, and shows the name you typed on a line that starts "You named it:".
