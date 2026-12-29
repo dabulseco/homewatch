@@ -55,7 +55,9 @@ Open Terminal (Mac) or Command Prompt (Windows), go to the HomeWatch folder, and
 python3 -m homewatch.inventory
 ```
 
-The first run becomes your baseline. Open `data/baseline.json` in any text editor and type a friendly name into each `"label"` (for example `"Living room TV"`).
+The first run becomes your baseline. Open `data/baseline.json` in any text editor and type a friendly name into each `"label"` (for example `"Living room TV"`). Use a plain-text editor and keep the straight quote marks: if a quote or comma goes astray, HomeWatch tells you which line to look at.
+
+After that, every inventory run keeps the baseline's addresses up to date for the devices it already knows, because a router can lend a device a different address from one week to the next. It never adds a new device by itself. Accepting one is your decision, made with `--update-baseline`.
 
 Not sure what a device is? Ask HomeWatch to gather clues:
 
@@ -83,7 +85,7 @@ python3 -m homewatch.inventory --network 192.168.0.0/24 # if HomeWatch guesses y
 python3 -m homewatch.port_audit --target 192.168.1.40   # check one device
 ```
 
-On Windows, type `python` instead of `python3`.
+On Windows, type `python` instead of `python3`. Typing `python3 -m homewatch` on its own lists every tool.
 
 ## On the monitoring computer (Chapters 12 and 13)
 
@@ -112,6 +114,13 @@ The optional AI helper runs on a laptop with [Ollama](https://ollama.com) instal
 ```
 python3 -m homewatch.explain
 ```
+
+## Limits worth knowing
+
+- **IPv4 only.** HomeWatch works with the ordinary four-number addresses (192.168.1.25). A device that puts its questions to Pi-hole over the newer IPv6 appears in the DNS watch under its IPv6 address as "(not in your inventory)", and its inventory entry may also be listed under "Devices Pi-hole did not hear from". That is one device shown twice, not two devices.
+- **VPNs.** If this computer uses a VPN service such as Tailscale, the router check lists the VPN's DNS server (an address beginning 100.64 to 100.127) and says what it is. HomeWatch cannot see which servers the VPN uses beyond that.
+- **Scheduled checks on Windows.** `watch --schedule` prints a line for the scheduler on Mac and Linux. On Windows it prints the steps for Task Scheduler instead. The scheduled checks are meant for an always-on computer; a laptop that sleeps at night will miss them.
+- **A computer checking itself.** A door found open on the computer HomeWatch runs on may be shut to everything else, because the knock never passes through that computer's own firewall. The report says so on each such finding.
 
 ## Where results go
 
@@ -144,10 +153,10 @@ Everything is saved in the `data` folder:
 
 You shouldn't have to take any security tool on trust. HomeWatch is built to be checked:
 
-- **Small and commented.** About 3,900 lines, more than a third of them plain-English explanation.
+- **Small and commented.** About 4,900 lines, more than a third of them plain-English explanation.
 - **No downloads.** It uses only Python's built-in libraries.
 - **Nothing leaves your home by default.** The only tool that can send anything outside is `watch`, and only if you turn on phone alerts yourself.
-- **It does not trust what devices tell it.** A device can answer HomeWatch's questions with anything. HomeWatch refuses to be redirected to another address, ignores malformed answers, and strips hidden control characters from every name before showing or saving it. [`SECURITY.md`](SECURITY.md) lists these assumptions.
+- **It does not trust what devices tell it.** A device can answer HomeWatch's questions with anything. HomeWatch refuses to be redirected to another address, ignores malformed answers, strips hidden control characters from every name before showing or saving it, and disarms any name written to act as a link or picture in a saved report. [`SECURITY.md`](SECURITY.md) lists these assumptions.
 - **Every network action is documented.** [`docs/WHAT_HOMEWATCH_SENDS.md`](docs/WHAT_HOMEWATCH_SENDS.md) lists everything HomeWatch sends and where, with commands to confirm it yourself.
 - **Checksums.** `python3 tools/checksums.py` confirms your copy matches the published list in [`SHA256SUMS`](SHA256SUMS), and each release's checksum is also printed in the book (see [`SECURITY.md`](SECURITY.md)).
 - **Tested automatically** on Mac, Windows and Linux on every change, including tests in which a pretend device misbehaves.
@@ -175,6 +184,7 @@ homewatch/
 ├── docs/
 │   └── WHAT_HOMEWATCH_SENDS.md   every network action, explained
 ├── homewatch/
+│   ├── __main__.py      lists the tools if you type "python3 -m homewatch"
 │   ├── common.py        safety rules and shared helpers
 │   ├── inventory.py     Chapter 10
 │   ├── identify.py      Chapter 10
@@ -192,7 +202,8 @@ homewatch/
 │   ├── test_homewatch.py
 │   ├── test_part3.py
 │   ├── test_router_check.py
-│   └── test_hardening.py   pretend devices that misbehave
+│   ├── test_hardening.py      pretend devices that misbehave
+│   └── test_second_review.py  the fixes in version 0.3.6
 └── data/                created on first run; your results (never committed)
 ```
 

@@ -198,22 +198,48 @@ def audit_device(address: str, device_name: str = "") -> List[Finding]:
 
 
 def load_targets_from_baseline() -> List[tuple]:
-    """Read (address, name) pairs from the baseline saved by inventory.py."""
-    path = common.DATA_FOLDER / "baseline.json"
-    if not path.exists():
+    """
+    Read (address, name) pairs from the baseline saved by inventory.py.
+
+    Each address appears once. If two baseline entries show the same
+    address, the device seen there most recently is the one named
+    (see common.newest_at_each_address for why that can happen).
+    """
+    baseline = common.read_json_file(common.DATA_FOLDER / "baseline.json")
+    if baseline is None:
         raise SystemExit("No baseline found. Run inventory first:  python3 -m homewatch.inventory")
-    with open(path, "r", encoding="utf-8") as handle:
-        baseline = json.load(handle)
     targets = []
-    for record in baseline.values():
+    for address, record in common.newest_at_each_address(baseline).items():
         # Cleaned here too, in case the baseline was saved by an older version.
         name = common.clean_text(record.get("label") or record.get("hostname") or record.get("maker", ""))
-        targets.append((record["ip"], name))
+        targets.append((address, name))
     return targets
 
 
+def audit_devices(targets: List[tuple]) -> List[Finding]:
+    """
+    Audit several devices and return every open door found.
+    `targets` is a list of (address, name) pairs.
+
+    Up to 16 devices are checked at the same time, so a home with many
+    devices still finishes in a minute or two. Each device's own doors
+    are checked one after another, so no single device is flooded with
+    connections.
+    """
+    findings = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
+        for device_findings in pool.map(lambda target: audit_device(target[0], target[1]), targets):
+            findings.extend(device_findings)
+    return findings
+
+
 def write_report(findings: List[Finding], checked: int, stamp: str) -> None:
-    """Save the findings as a readable Markdown report and a JSON file for later tools."""
+    """
+    Save the findings as a readable Markdown report and a JSON file for later tools.
+
+    A device's name is the one part of the report the device chose, so in
+    the Markdown file it goes through common.markdown_safe().
+    """
     folder = common.ensure_data_folder()
 
     with open(folder / f"port_audit_{stamp}.json", "w", encoding="utf-8") as handle:
@@ -223,7 +249,7 @@ def write_report(findings: List[Finding], checked: int, stamp: str) -> None:
     lines = [f"# HomeWatch port audit, {stamp}", "",
              f"Devices checked: {checked}. Open doors found: {len(findings)}.", ""]
     for f in sorted(findings, key=lambda item: (order[item.level], item.address)):
-        lines += [f"## [{f.level}] {f.address} {f.device_name} - port {f.port}: {f.door_name}", "",
+        lines += [f"## [{f.level}] {f.address} {common.markdown_safe(f.device_name)} - port {f.port}: {f.door_name}", "",
                   f"**What it means:** {f.meaning}", "",
                   f"**What to do:** {f.advice}", ""]
         if f.note:
@@ -257,14 +283,7 @@ def main() -> None:
         raise SystemExit("\nNothing to check: no private home-network addresses were given.")
 
     print(f"\nChecking {len(allowed)} device(s) for {len(DOORS_TO_CHECK)} risky doors each ...\n")
-    # Check up to 16 devices at the same time, so a home with many devices
-    # still finishes in a minute or two. (Each device's doors are checked one
-    # after another, so no single device is flooded with connections.)
-    findings = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=16) as pool:
-        results = pool.map(lambda target: audit_device(target[0], target[1]), allowed)
-        for device_findings in results:
-            findings.extend(device_findings)
+    findings = audit_devices(allowed)
 
     high = [f for f in findings if f.level == "HIGH"]
     print(f"\nOpen doors found: {len(findings)} ({len(high)} high-risk).")
@@ -282,4 +301,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

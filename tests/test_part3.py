@@ -37,6 +37,12 @@ class TemporaryDataFolder(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.addCleanup(self._folder.cleanup)
 
+        # The tools print as they work. Keep those lines out of the test
+        # output, so that a run of the self-checks shows only its own result.
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
+
     def write_baseline(self):
         """A two-device baseline: a laptop and a TV."""
         (self.data / "baseline.json").write_text(json.dumps({

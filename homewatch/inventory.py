@@ -28,6 +28,10 @@ HOW IT WORKS, STEP BY STEP
 3. Read the ARP table, which the operating system already keeps.
 4. Look up names and makers for each device.
 5. Compare with the baseline and save the results.
+6. Bring the baseline's ADDRESSES up to date for the devices it already
+   knows (a router can lend a device a different address from one week
+   to the next). A device that is NEW is never added this way: that
+   takes --update-baseline, which is your decision.
 
 IT IS READ-ONLY. It changes nothing on any device.
 
@@ -44,6 +48,7 @@ import platform
 import re
 import socket
 import subprocess
+import time
 import uuid
 from dataclasses import dataclass, asdict, field
 from datetime import datetime
@@ -91,11 +96,22 @@ def knock(address: str) -> None:
         sock.close()
 
 
+# How long to wait, after the last knock, before reading the ARP table.
+#
+# WHY: a knock is sent in a few thousandths of a second, but the device's
+# answer to "what is your hardware address?" can take much longer. Phones
+# and other battery-powered Wi-Fi devices doze between messages and wake
+# only every few tenths of a second. Reading the table at once missed
+# them, and the next run then reported them as NEW.
+SETTLE_SECONDS = 1.0
+
+
 def knock_on_every_address(network) -> None:
-    """Knock on every usable address in the network, 64 at a time."""
+    """Knock on every usable address in the network, 64 at a time, then wait a moment for the answers."""
     addresses = [str(host) for host in network.hosts()]
     with concurrent.futures.ThreadPoolExecutor(max_workers=64) as pool:
         list(pool.map(knock, addresses))
+    time.sleep(SETTLE_SECONDS)
 
 
 # ---------------------------------------------------------------------------
@@ -248,12 +264,13 @@ BASELINE_FILE = "baseline.json"
 
 
 def load_baseline() -> Dict[str, dict]:
-    """Load the saved baseline: a dictionary of {mac_address: device_details}."""
-    path = common.DATA_FOLDER / BASELINE_FILE
-    if not path.exists():
-        return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    """
+    Load the saved baseline: a dictionary of {mac_address: device_details}.
+
+    This is the file you edit by hand to type in labels, so a typing
+    slip in it gets a plain explanation (see common.read_json_file).
+    """
+    return common.read_json_file(common.DATA_FOLDER / BASELINE_FILE, if_missing={})
 
 
 def save_baseline(devices: List[Device], old_baseline: Dict[str, dict]) -> None:
@@ -282,6 +299,64 @@ def save_baseline(devices: List[Device], old_baseline: Dict[str, dict]) -> None:
         json.dump(merged, handle, indent=2, sort_keys=True)
     print(f"\nBaseline saved to {path}")
     print("Tip: open that file and type a friendly name into each \"label\".")
+
+
+def refresh_baseline(devices: List[Device], baseline: Dict[str, dict]) -> Dict[str, dict]:
+    """
+    Bring the baseline up to date with today's inventory WITHOUT accepting
+    any new device, save it if anything changed, and return it.
+
+    For each device seen today that the baseline already knows, the
+    address, name, maker and "last seen" time are replaced with today's.
+    Your label and the "first seen" date are kept.
+
+    WHY: the baseline used to keep the IP address a device had on the day
+    the baseline was saved. A router can lend the device a different
+    address later, and lend the old one to something else. The port audit
+    then knocked on out-of-date addresses: it found nothing at the old
+    address of a laptop that had moved, and could have credited one
+    device's open door to another.
+
+    ONE DEVICE IS ADDED: the computer HomeWatch is running on, if the
+    baseline does not hold it yet (for example, a baseline copied from
+    another computer). You are sitting at it, so it is not a stranger.
+
+    A device that is NEW is left out on purpose. Accepting a device is
+    your decision, made with --update-baseline.
+    """
+    refreshed = dict(baseline)
+    for device in devices:
+        earlier_mac = earlier_address_of_this_computer(device, baseline)
+        known = baseline.get(device.mac) or baseline.get(earlier_mac)
+        if known is None and device.maker != THIS_COMPUTER:
+            continue  # A new device: not ours to accept.
+        record = asdict(device)
+        record["label"] = (known or {}).get("label", "")
+        record["first_seen"] = (known or {}).get("first_seen", device.first_seen)
+        record["notes"] = []  # Notes are recalculated on every run.
+        # If today's run could not name the maker (the optional maker list is
+        # not installed on this computer) but an earlier run could, keep the name.
+        earlier_maker = (known or {}).get("maker", "")
+        if device.maker.startswith("unknown") and earlier_maker and earlier_maker != THIS_COMPUTER:
+            record["maker"] = earlier_maker
+        refreshed.pop(earlier_mac, None)   # This computer under an out-of-date hardware address, if any.
+        refreshed[device.mac] = record
+
+    # A known device that was NOT seen today may have lost its address to a
+    # device that WAS. It is no longer at that address, so the address is
+    # taken off its entry (the entry and its label stay). Otherwise the port
+    # audit would knock there and credit whatever it found to the absent device.
+    holder_today = {device.ip: device.mac for device in devices}
+    for mac, record in list(refreshed.items()):
+        holder = holder_today.get(record.get("ip"))
+        if holder and holder != mac:
+            refreshed[mac] = dict(record, ip="")
+
+    if refreshed != baseline:
+        path = common.ensure_data_folder() / BASELINE_FILE
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(refreshed, handle, indent=2, sort_keys=True)
+    return refreshed
 
 
 def save_inventory_csv(devices: List[Device], stamp: str) -> None:
@@ -483,7 +558,8 @@ def compare_with_baseline(devices: List[Device], baseline: Dict[str, dict]) -> L
     """
     Add labels from the baseline, and a note to every device that is NEW.
     On the very first run there is no baseline yet, so nothing is "new":
-    everything simply becomes the starting list.
+    everything simply becomes the starting list. The computer HomeWatch
+    runs on is never reported as new.
     """
     new_devices = []
     for device in devices:
@@ -491,6 +567,11 @@ def compare_with_baseline(devices: List[Device], baseline: Dict[str, dict]) -> L
         if known:
             device.label = known.get("label", "")
             device.first_seen = known.get("first_seen", device.first_seen)
+        elif device.maker == THIS_COMPUTER:
+            # The computer HomeWatch is running on is never a stranger, even
+            # when the baseline has not met it (a baseline copied from another
+            # computer, say). It is added to the baseline by refresh_baseline().
+            pass
         elif baseline:
             device.notes.append("NEW - not in your baseline. Find out what this is.")
             new_devices.append(device)
@@ -548,7 +629,10 @@ def main() -> None:
 
     if options.update_baseline:
         save_baseline(devices, baseline)
+    else:
+        # Not accepting anything new, but keep the known devices' addresses current.
+        refresh_baseline(devices, baseline)
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

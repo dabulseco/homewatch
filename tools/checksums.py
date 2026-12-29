@@ -76,12 +76,15 @@ def check() -> int:
             print(f"DIFFERENT  {name}")
             problems += 1
 
-    # A program file that is NOT on the list is worth knowing about too.
-    for path in sorted((PROJECT_FOLDER / "homewatch").glob("*.py")):
-        name = path.relative_to(PROJECT_FOLDER).as_posix()
-        if name not in published:
-            print(f"NOT LISTED {name}")
-            problems += 1
+    # A program file that is NOT on the list is worth knowing about too:
+    # in the tools themselves, and in the two folders beside them (this
+    # folder and the self-checks), since those are run as programs as well.
+    for folder in ("homewatch", "tools", "tests"):
+        for path in sorted((PROJECT_FOLDER / folder).glob("*.py")):
+            name = path.relative_to(PROJECT_FOLDER).as_posix()
+            if name not in published:
+                print(f"NOT LISTED {name}")
+                problems += 1
 
     if problems:
         print(f"\n{problems} file(s) do not match the published list. If you did not change them yourself, "

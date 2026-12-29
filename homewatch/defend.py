@@ -87,7 +87,7 @@ def todo_from_open_doors() -> List[TodoItem]:
     if not path:
         return []
     items = []
-    for finding in json.loads(path.read_text(encoding="utf-8")):
+    for finding in common.read_json_file(path, if_missing=[]):
         items.append(TodoItem(
             key=f"door|{finding['address']}|{finding['port']}",
             level=finding["level"],
@@ -119,8 +119,7 @@ def todo_from_new_devices() -> List[TodoItem]:
     path = newest_file("inventory_*.csv")
     if not path:
         return []
-    baseline_path = common.DATA_FOLDER / "baseline.json"
-    accepted = json.loads(baseline_path.read_text(encoding="utf-8")) if baseline_path.exists() else {}
+    accepted = common.read_json_file(common.DATA_FOLDER / "baseline.json", if_missing={})
     items = []
     with open(path, newline="", encoding="utf-8") as handle:
         for row in csv.DictReader(handle):
@@ -147,7 +146,7 @@ def todo_from_dns_flags() -> List[TodoItem]:
     path = newest_file("dns_watch_*.json")
     if not path:
         return []
-    report = json.loads(path.read_text(encoding="utf-8"))
+    report = common.read_json_file(path, if_missing={})
     sites_by_address = {d["address"]: d.get("watchlist_hits", []) for d in report.get("devices", [])}
     items = []
     for flag in report.get("flags", []):
@@ -173,7 +172,7 @@ def todo_from_router_check() -> List[TodoItem]:
     path = newest_file("router_check_*.json")
     if not path:
         return []
-    report = json.loads(path.read_text(encoding="utf-8"))
+    report = common.read_json_file(path, if_missing={})
     return [TodoItem(key=entry["key"], level=entry["level"], title=entry["title"], why=entry["why"],
                      steps=entry["steps"], address=entry.get("address", ""), port=entry.get("port", 0))
             for entry in report.get("todo", [])]
@@ -181,11 +180,7 @@ def todo_from_router_check() -> List[TodoItem]:
 
 def load_actions() -> Dict[str, dict]:
     """Load your earlier decisions."""
-    path = common.DATA_FOLDER / ACTIONS_FILE
-    if not path.exists():
-        return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    return common.read_json_file(common.DATA_FOLDER / ACTIONS_FILE, if_missing={})
 
 
 def save_action(actions: Dict[str, dict], item: TodoItem, status: str) -> None:
@@ -238,11 +233,33 @@ def build_todo_list(include_settled: bool = False) -> List[TodoItem]:
 CLOCK_MARGIN = timedelta(seconds=5)
 
 REPORTS_BY_KIND = {
-    "door": ["port_audit_*.json", "router_check_*.json"],
+    "door": ["port_audit_*.json"],        # ...and, for the router's own doors, the router check (see below).
     "new": ["inventory_*.csv"],
     "dns": ["dns_watch_*.json"],
     "router": ["router_check_*.json"],
 }
+
+
+def reports_that_would_show(item: TodoItem) -> List[Path]:
+    """
+    The newest report(s) that would show this item again if the problem
+    has not really gone away.
+
+    An open door is found by the port audit. The router check also knocks
+    on doors, but ONLY the router's. So a newer router check says nothing
+    about a door on your TV. (Before this rule, marking the TV's door
+    "done" and then running the router check brought the TV's door back,
+    although nothing had looked at the TV again.)
+    """
+    kind = item.key.split("|")[0]
+    reports = [newest_file(pattern) for pattern in REPORTS_BY_KIND[kind]]
+    if kind == "door":
+        # A door's key looks like  door|192.168.1.20|5555  : the middle part is the device.
+        device = item.key.split("|")[1] if item.key.count("|") >= 2 else item.address
+        router_report = newest_file("router_check_*.json")
+        if router_report and common.read_json_file(router_report, if_missing={}).get("router") == device:
+            reports.append(router_report)
+    return [report for report in reports if report]
 
 
 def is_settled(item: TodoItem, actions: Dict[str, dict]) -> bool:
@@ -250,8 +267,9 @@ def is_settled(item: TodoItem, actions: Dict[str, dict]) -> bool:
     True if you have already dealt with this item.
 
     "accepted" (you looked and decided it is fine) hides the item for good.
-    "done" hides it only while every report of that kind is OLDER than
-    your decision; if a newer check still shows the problem, it returns.
+    "done" hides it only while every report that could show it again is
+    OLDER than your decision; if a newer check still shows the problem,
+    it returns. (See reports_that_would_show for which reports count.)
     """
     decision = actions.get(item.key)
     if not decision:
@@ -259,12 +277,9 @@ def is_settled(item: TodoItem, actions: Dict[str, dict]) -> bool:
     if decision["status"] == "accepted":
         return True
     if decision["status"] == "done":
-        # Which kind of report would show this problem again?
-        kind = item.key.split("|")[0]
-        reports = [newest_file(pattern) for pattern in REPORTS_BY_KIND[kind]]
         decided = datetime.fromisoformat(decision["when"])
         return all(datetime.fromtimestamp(report.stat().st_mtime) <= decided + CLOCK_MARGIN
-                   for report in reports if report)
+                   for report in reports_that_would_show(item))
     return False
 
 
@@ -287,6 +302,13 @@ def block_site(name: str, ask=input) -> bool:
     """
     Block one site on your own Pi-hole, after you type YES.
     Returns True if Pi-hole accepted it.
+
+    Pi-hole's own command does the work, and what it prints goes straight
+    to your screen. That matters when your user is not allowed to change
+    Pi-hole's lists without a password: Pi-hole then stops and ASKS for
+    the password. Earlier versions of HomeWatch collected Pi-hole's words
+    to print afterwards, so that question was never shown and the command
+    sat waiting for a minute before failing.
     """
     name = name.strip().lower()
     if not is_valid_site_name(name):
@@ -302,9 +324,15 @@ def block_site(name: str, ask=input) -> bool:
         return False
     # The command and the name are passed as a list, never as one line of
     # text, so nothing in the name can be read as an extra command.
-    result = subprocess.run(["pihole", "deny", name], capture_output=True, text=True, timeout=60)
-    print(result.stdout.strip() or result.stderr.strip())
-    return result.returncode == 0
+    try:
+        result = subprocess.run(["pihole", "deny", name], timeout=300)
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    if result is None or result.returncode != 0:
+        print("\nPi-hole did not confirm the change. If it asked for a password you do not have, or said")
+        print(f"you are not allowed, run the command yourself with administrator rights:  sudo pihole deny {name}")
+        return False
+    return True
 
 
 def recheck_door(item: TodoItem) -> str:
@@ -392,4 +420,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

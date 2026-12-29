@@ -2,6 +2,48 @@
 
 All notable changes to HomeWatch. Dates are in year-month-day form.
 
+## 0.3.6 (2026-12-28) - a second code review, and the first night of scheduled checks
+
+Two sources: a second review of the code, and the first full run of `watch` on a Linux laptop. Each finding was reproduced before it was fixed.
+
+**Found by running it**
+
+- **The baseline's addresses now follow the devices.** The baseline kept the IP address each device had on the day it was saved. A router can lend a device a different address later, so the port audit was knocking on out-of-date addresses: nothing answered where a laptop used to be, and a door could be credited to the wrong device. Every inventory run (by hand, or inside `watch`) now brings the addresses of known devices up to date. It never adds a new device; that still takes `--update-baseline`.
+- **Where two baseline entries show the same address, the device seen most recently is used.** Before, the port audit knocked on that address twice, and the DNS watch and `identify` could name the wrong device.
+- **The computer HomeWatch runs on is never reported as a new device.** With a baseline copied from another computer, the monitoring computer raised an alert about itself, and would have every night. It is now added to the baseline quietly.
+
+**Timers, lookups and the diary**
+
+- **`dns_watch`: paired lookups no longer hide a timer.** A device nearly always looks a name up twice at the same moment (once for each kind of address). That made the gaps between lookups read 0, 600, 0, 600 seconds, which is as uneven as gaps can be, so almost no real timer was reported under "Clockwork check-ins". Lookups of a name within five seconds of each other now count as one check-in.
+- `dns_watch` now tries its second way of opening Pi-hole's diary if the first is refused at the moment of opening, and says so plainly if a read lands in the middle of one of Pi-hole's writes.
+
+**Hardening**
+
+- **`dashboard --serve` answers at most eight visitors at a time.** Without a limit, a hostile device could open thousands of connections and make a small computer run out of memory. The browser's own request for a tab picture is now answered quietly, so an ordinary visit is no longer followed by a line saying it "was refused".
+- **`explain`: a marker hidden inside a marker is removed too.** A device name built from the report's end-marker wrapped around itself could leave a working marker behind after one pass of removal. Removal now repeats until none is left.
+- **The example alert address is refused.** If `alert_settings.json` still holds the address printed in the book, nothing is sent and you are told why: every reader knows that address.
+- **Saved reports: names are disarmed.** In the Markdown reports, text that a device chose (its name, a page title, a site name) can no longer act as a link, a picture, a web-page tag or a table column when the report is opened in a program that displays Markdown.
+- `identify` follows up at most five of the names a device gives itself, so a device answering with fifty cannot hold up the scan.
+- Web addresses only: the one function that fetches addresses refuses anything that does not start with http or https. `tools/checksums.py` now reports an unlisted program file in `tools/` and `tests/` as well as in `homewatch/`.
+
+**Smaller fixes**
+
+- `defend`: marking a device's door "done" is no longer undone by a later router check, which looks only at the router. Blocking a site now lets Pi-hole's own command speak to you directly, so if it asks for a password you see the question; if Pi-hole refuses, HomeWatch prints the command to run yourself.
+- `inventory` waits a second after knocking before it reads the table of neighbors, so phones and other dozing Wi-Fi devices are not missed and then reported as new.
+- `router_check`: reads the "Global" line of DNS servers on Linux; counts only a proper "200 OK" answer as "UPnP is on"; and no longer calls a VPN's or provider's shared address (100.64 to 100.127) an unrecognized server on the internet.
+- `identify`: a page title written as `AT&amp;T` is now shown as `AT&T`.
+- `watch`: checks devices several at a time, as the port audit does; keeps last night's router record if the router cannot be found tonight; and `--schedule` prints Task Scheduler steps on Windows instead of a line Windows cannot use.
+- The dashboard lists devices in address order (192.168.1.2 before 192.168.1.10).
+
+**Plain messages**
+
+- **A typing slip in a file you edited by hand gets an explanation.** A curly quote or missing comma in `baseline.json` or `alert_settings.json` used to stop every tool with a page of Python error text. You are now told which file, which line, and the usual causes.
+- **Not connected to a network:** one sentence instead of a page of error text.
+- `python3 -m homewatch` on its own now lists the tools.
+- Running the self-checks prints only their result; the tools' own output is no longer mixed in.
+
+Files saved by earlier versions keep working. 52 new self-checks, 200 in all. None touches a real network.
+
 ## 0.3.5 (2026-12-28) - found by testing on Linux and Windows
 
 Everything here came from running 0.3.4 on real machines: a Linux laptop set up as the monitoring computer, and a Windows 11 laptop.

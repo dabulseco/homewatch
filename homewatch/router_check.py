@@ -179,7 +179,14 @@ def ask_about_upnp(router: str, wait_seconds: float = 3.0, port: int = 1900) -> 
         reply, sender = sock.recvfrom(4096)
         if sender[0] != router:
             return UPNP_NO_ANSWER, ""   # Something else answered; not our router.
-        headers = parse_upnp_reply(reply.decode("utf-8", errors="replace"))
+        text = reply.decode("utf-8", errors="replace")
+        # A router whose UPnP service is on answers "HTTP/1.1 200 OK" followed
+        # by a description. Any other message from the router's address is
+        # not that answer, and must not be reported as "UPnP is on".
+        first_words = text.split("\n", 1)[0].split()
+        if len(first_words) < 2 or not first_words[0].upper().startswith("HTTP/") or first_words[1] != "200":
+            return UPNP_NO_ANSWER, ""
+        headers = parse_upnp_reply(text)
         # The description comes from the router, so clean it before use.
         return UPNP_ON, common.clean_text(headers.get("server", ""), 80)
     except (socket.timeout, OSError):
@@ -209,7 +216,8 @@ def parse_dns_servers(text: str) -> List[str]:
     Pull DNS server addresses out of what the operating system prints.
 
         Linux (/etc/resolv.conf):  "nameserver 192.168.1.1"
-        Linux (resolvectl dns):    "Link 2 (wlan0): 192.168.1.1"
+        Linux (resolvectl dns):    "Global: 1.1.1.1"
+                                   "Link 2 (wlan0): 192.168.1.1"
         macOS (scutil --dns):      "  nameserver[0] : 192.168.1.1"
         Windows (ipconfig /all):   "   DNS Servers . . . . : 192.168.1.1"
                                    "                         8.8.8.8"   <- continuation line
@@ -240,7 +248,7 @@ def parse_dns_servers(text: str) -> List[str]:
         lowered = line.strip().lower()
         if lowered.startswith(("#", ";")):
             continue                                        # A comment line: ignore it.
-        if "nameserver" in lowered or lowered.startswith("link ") or "dns servers" in lowered:
+        if "nameserver" in lowered or lowered.startswith(("link ", "global:")) or "dns servers" in lowered:
             keep_addresses(line.split())
             in_windows_list = "dns servers" in lowered
         elif in_windows_list and len(line.split()) == 1 and keep_addresses(line.split()):
@@ -268,6 +276,14 @@ def find_dns_servers() -> List[str]:
     return servers
 
 
+# Addresses from 100.64.0.0 to 100.127.255.255 are set aside for networks
+# that are shared but not public (internet standard RFC 6598). Two things
+# use them: internet providers that put many customers behind one public
+# address, and VPN services such as Tailscale, whose DNS server is
+# 100.100.100.100. Nothing on the public internet has such an address.
+SHARED_NOT_PUBLIC = ipaddress.ip_network("100.64.0.0/10")
+
+
 def judge_dns_server(server: str, router: str) -> tuple:
     """
     Say, in plain English, what one DNS server is, and how much attention
@@ -284,6 +300,10 @@ def judge_dns_server(server: str, router: str) -> tuple:
         return "INFO", "an IPv6 address. HomeWatch lists these but does not judge them."
     if common.is_private_home_address(server):
         return "INFO", "a device inside your home (for example a Pi-hole, Chapter 12). Fine if you set it up."
+    if address in SHARED_NOT_PUBLIC:
+        return "INFO", ("an address used inside a VPN service (Tailscale's DNS server is 100.100.100.100) or inside "
+                        "your internet provider's own network. It is not a server on the public internet. "
+                        "Fine if you use such a VPN or your provider assigned it.")
     if server in WELL_KNOWN_DNS:
         return "INFO", f"{WELL_KNOWN_DNS[server]}, a large public DNS service. Fine if you or your provider chose it."
     return "MEDIUM", ("a server on the internet that HomeWatch does not recognize. It is usually your internet "
@@ -468,14 +488,21 @@ def build_todo(report: RouterReport) -> List[dict]:
 
 
 def write_report(report: RouterReport, stamp: str) -> Path:
-    """Save a readable Markdown report and a JSON copy for the other HomeWatch tools."""
+    """
+    Save a readable Markdown report and a JSON copy for the other HomeWatch tools.
+
+    Three things in the report were supplied by the router itself (its
+    page title, an address its page points to, and its UPnP description),
+    so each goes through common.markdown_safe() (`md` below).
+    """
+    md = common.markdown_safe
     folder = common.ensure_data_folder()
     with open(folder / f"router_check_{stamp}.json", "w", encoding="utf-8") as handle:
         json.dump(asdict(report), handle, indent=2)
 
     lines = [f"# HomeWatch router check, {stamp}", "",
-             f"Router: {report.router}" + (f" (its settings page calls itself: {report.page_title})" if report.page_title else ""), "",
-             *([f"The router's settings page sends visitors on to {report.page_sent_elsewhere}. HomeWatch did not "
+             f"Router: {report.router}" + (f" (its settings page calls itself: {md(report.page_title)})" if report.page_title else ""), "",
+             *([f"The router's settings page sends visitors on to {md(report.page_sent_elsewhere, 300)}. HomeWatch did not "
                 "follow. This is normal when the name is the maker's own setup address; if you do not "
                 "recognize it, look it up before you type a password there.", ""]
                if report.page_sent_elsewhere else []),
@@ -485,7 +512,7 @@ def write_report(report: RouterReport, stamp: str) -> Path:
               for d in report.doors] or ["None of the 12 doors answered as open."]
     lines += ["", "### UPnP", ""]
     if report.upnp == UPNP_ON:
-        lines.append(f"**ON.** The router's UPnP service answered ({report.upnp_detail or 'no description given'}). "
+        lines.append(f"**ON.** The router's UPnP service answered ({md(report.upnp_detail) or 'no description given'}). "
                      "Chapter 5 recommends switching it off.")
     else:
         lines.append("No answer. UPnP is probably off, but silence is not proof: confirm it on the settings page.")
@@ -541,4 +568,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

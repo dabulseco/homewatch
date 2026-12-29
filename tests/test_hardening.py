@@ -804,8 +804,12 @@ class ThisComputerKeepsItsLabelTests(unittest.TestCase):
         other = {"aa:bb:cc:00:11:22": {"ip": "192.168.12.50", "mac": "aa:bb:cc:00:11:22", "hostname": "Some-Other-PC",
                                        "maker": inventory.THIS_COMPUTER, "label": "Office PC"}}
         device = self.this_computer_now()
-        self.assertEqual(inventory.compare_with_baseline([device], other), [device])
+        # Since 0.3.6 the computer HomeWatch runs on is never reported as new
+        # (see test_second_review.py). What matters here is that it does not
+        # borrow the OTHER computer's entry or label.
+        self.assertEqual(inventory.compare_with_baseline([device], other), [])
         self.assertEqual(device.label, "")
+        self.assertEqual(inventory.earlier_address_of_this_computer(device, other), "")
 
     def test_an_ordinary_device_is_never_matched_this_way(self):
         stranger = inventory.Device(ip="192.168.12.239", mac="4c:0f:3e:3c:71:c5", hostname="AI-as-RA_dabRTM",

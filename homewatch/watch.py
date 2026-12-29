@@ -57,6 +57,7 @@ already run by hand in Chapters 10 to 12.
 
 import argparse
 import json
+import platform
 import shlex
 import sys
 import urllib.parse
@@ -98,18 +99,37 @@ def load_alerts(limit: int = 50) -> List[dict]:
     path = common.DATA_FOLDER / ALERTS_FILE
     if not path.exists():
         return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in reversed(lines[-limit:]) if line.strip()]
+    alerts = []
+    for line in reversed(path.read_text(encoding="utf-8").splitlines()[-limit:]):
+        try:
+            alerts.append(json.loads(line))
+        except json.JSONDecodeError:
+            continue  # A blank or damaged line: skip it and keep the rest.
+    return alerts
+
+
+# Pieces of the EXAMPLE alert addresses printed in the book, in this file
+# and in examples/alert_settings.json. Every reader has seen them, so an
+# alert sent to one of them could be read by any other reader who tried it.
+EXAMPLE_ADDRESS_WORDS = ("replace-this", "a-long-random-name-only-you-know")
 
 
 def check_push_address(address: str) -> str:
     """
     Check that the address for phone alerts is acceptable, and return it.
 
-    Rule: it must start with https:// (encrypted). The only exception is
+    Rule 1: it must not be the example address from the book. On a
+    service such as ntfy.sh the name at the end of the address is the
+    only lock: whoever knows it can read what is sent there.
+    Rule 2: it must start with https:// (encrypted). The only exception is
     a server inside your own home (a private address), where http:// is allowed.
     Raises ValueError with a plain-English reason otherwise.
     """
+    if any(words in address.lower() for words in EXAMPLE_ADDRESS_WORDS):
+        raise ValueError(
+            "the alert address in data/alert_settings.json is still the example from the book. "
+            "Replace the last part with a long random name that only you know. Nothing was sent."
+        )
     parts = urllib.parse.urlsplit(address)
     if parts.scheme == "https" and parts.hostname:
         return address
@@ -123,11 +143,7 @@ def check_push_address(address: str) -> str:
 
 def load_alert_settings() -> dict:
     """Read the optional phone-alert settings. An empty answer means 'phone alerts are off'."""
-    path = common.DATA_FOLDER / ALERT_SETTINGS_FILE
-    if not path.exists():
-        return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    return common.read_json_file(common.DATA_FOLDER / ALERT_SETTINGS_FILE, if_missing={})
 
 
 def build_push_message(alerts: List[dict], include_details: bool) -> str:
@@ -179,11 +195,7 @@ def send_push(alerts: List[dict]) -> bool:
 
 def load_json(file_name: str) -> dict:
     """Read a JSON file from the data folder, or return {} if it isn't there."""
-    path = common.DATA_FOLDER / file_name
-    if not path.exists():
-        return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    return common.read_json_file(common.DATA_FOLDER / file_name, if_missing={})
 
 
 def save_json(file_name: str, content: dict) -> None:
@@ -221,12 +233,47 @@ def schedule_line() -> str:
     return f"17 3 * * * cd {folder} && {python} -m homewatch.watch >> {log} 2>&1"
 
 
+def schedule_instructions() -> str:
+    """
+    What --schedule prints: how to make this computer run the checks
+    every day by itself.
+
+    Mac and Linux have a scheduler called "cron" that reads one line of
+    text, so HomeWatch prints that line. Windows has no cron. It has
+    Task Scheduler, which is set up by filling in a short form, so on
+    Windows HomeWatch prints what to type into each box instead.
+    """
+    if platform.system() == "Windows":
+        return (
+            "\nWindows runs daily jobs with Task Scheduler. To run the checks every day at 03:17:\n\n"
+            "  1. Open the Start menu, type  Task Scheduler  and open it.\n"
+            "  2. Choose \"Create Basic Task\". Name it  HomeWatch.\n"
+            "  3. For the trigger choose  Daily,  and set the time to 03:17.\n"
+            "  4. For the action choose  Start a program,  and fill in the three boxes:\n\n"
+            f"       Program/script:  {sys.executable}\n"
+            "       Add arguments:   -m homewatch.watch\n"
+            f"       Start in:        {common.PROJECT_FOLDER}\n\n"
+            "  5. Finish. The computer must be switched on and awake at that time.\n"
+        )
+    return ("\nTo run the checks every day at 03:17, type   crontab -e   and add this one line:\n\n"
+            + schedule_line())
+
+
 # ---------------------------------------------------------------------------
 # The checks, compared with last time
 # ---------------------------------------------------------------------------
 
 def find_new_devices(network: str) -> List[dict]:
-    """Check 1: take an inventory and return alerts for devices not in the baseline."""
+    """
+    Check 1: take an inventory and return alerts for devices not in the baseline.
+
+    The computer HomeWatch runs on never raises an alert (you are running
+    HomeWatch on it, so it is not a stranger). And the baseline's saved
+    addresses are brought up to date for the devices it already knows, so
+    that check 2 knocks where each device is TODAY, not where it was on
+    the day the baseline was saved. New devices are not added: accepting
+    one stays your decision (inventory --update-baseline).
+    """
     devices = inventory.take_inventory(network)
     baseline = inventory.load_baseline()
     if not baseline:
@@ -235,6 +282,7 @@ def find_new_devices(network: str) -> List[dict]:
         return []
     new_devices = inventory.compare_with_baseline(devices, baseline)
     inventory.save_inventory_csv(devices, datetime.now().strftime("%Y%m%d_%H%M"))
+    inventory.refresh_baseline(devices, baseline)
     return [{"level": "MEDIUM", "title": "New device on your network",
              "detail": f"{d.ip} {d.mac} {d.hostname or '(no name)'} {d.maker}".strip()}
             for d in new_devices]
@@ -253,9 +301,7 @@ def find_newly_open_doors(old_state: dict) -> tuple:
     """
     targets = [(address, name) for address, name in port_audit.load_targets_from_baseline()
                if common.is_private_home_address(address)]
-    findings = []
-    for address, name in targets:
-        findings.extend(port_audit.audit_device(address, name))
+    findings = port_audit.audit_devices(targets)   # Several devices at a time, as the port audit itself does.
     port_audit.write_report(findings, len(targets), datetime.now().strftime("%Y%m%d_%H%M"))
 
     # On the very first run there is no earlier list to compare with, so
@@ -306,10 +352,17 @@ def find_router_changes(old_state: dict) -> tuple:
       - whether the router's UPnP service answers. If it was silent and
         now answers, something switched it back on (MEDIUM).
     The first run only records what it sees; there is nothing to compare yet.
+    If the router cannot be found on some later run, last time's record is kept.
     """
+    # What was recorded last time, so it can be kept if this run learns nothing new.
+    remembered = {key: old_state[key] for key in ("dns_servers", "upnp") if key in old_state}
     router = router_check.find_router_address()
     if not common.is_private_home_address(router):
-        return [], {}
+        # The router could not be found this time (the network may be down
+        # for a moment). Keep last time's record: forgetting it would mean
+        # the NEXT run had nothing to compare with, and a real change
+        # could pass without an alert.
+        return [], remembered
     upnp_now, _ = router_check.ask_about_upnp(router)
     dns_now = sorted(router_check.find_dns_servers())
 
@@ -364,8 +417,7 @@ def main() -> None:
     if options.setup:
         set_up()
     elif options.schedule:
-        print("\nTo run the checks every day at 03:17, type   crontab -e   and add this one line:\n")
-        print(schedule_line())
+        print(schedule_instructions())
     elif options.test_alert:
         alert = record_alert("INFO", "Test alert", "If you can read this, HomeWatch alerts are working.")
         print(f"\nTest alert written to {common.DATA_FOLDER / ALERTS_FILE}")
@@ -380,4 +432,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

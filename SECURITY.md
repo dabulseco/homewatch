@@ -19,7 +19,9 @@ HomeWatch treats **every device on your network as possibly hostile**, including
 - send your computer to an address you did not choose (redirects are refused, or followed only within the same device; no proxy is used for anything inside your home);
 - stop a scan or hold it up (a malformed answer is skipped, and a slow one is abandoned);
 - put hidden control characters on your screen or in your saved reports (every name and title is cleaned);
-- plant a formula in the spreadsheet file, or a script in the dashboard page.
+- plant a formula in the spreadsheet file, a script in the dashboard page, or a link or picture in a saved report (the characters that would make one are disarmed);
+- make the computer that serves the dashboard run out of memory (only a few visitors are answered at a time);
+- end the report early in what the optional AI helper reads (every copy of the marker lines is removed, however it is hidden).
 
 A way around any of these is a security problem, and counts below.
 

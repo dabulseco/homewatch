@@ -87,11 +87,22 @@ NIGHT_HOURS = range(1, 5)
 # unusually busy. (A laptop does this easily. A camera should not.)
 BUSY_SITE_COUNT = 100
 
-# Clockwork check-ins: we only look at names asked for at least this often...
+# Clockwork check-ins: we only look at names a device checked in with at
+# least this many times in the period...
 CLOCKWORK_MINIMUM_LOOKUPS = 12
 # ...and call it clockwork when the gaps between lookups barely vary.
 # 0.15 means "the gaps differ from their average by about 15% or less".
 CLOCKWORK_EVENNESS = 0.15
+
+# Lookups of the same name this close together count as ONE check-in.
+#
+# WHY: when a device wants to reach a name, it nearly always asks twice at
+# the same moment: once for the older kind of address (IPv4) and once for
+# the newer kind (IPv6). So a device checking in every ten minutes leaves
+# lookups at 0s, 0s, 600s, 600s, 1200s, 1200s ... The gaps between those
+# are 0, 600, 0, 600: as uneven as gaps can be. Before this rule, that
+# hid almost every real timer from the clockwork check below.
+SAME_CHECK_IN_SECONDS = 5
 
 KNOWN_SITES_FILE = "dns_known_sites.json"
 QUIET_DEVICES_FILE = "quiet_devices.txt"
@@ -153,12 +164,17 @@ def open_read_only(database_path: Path) -> sqlite3.Connection:
     address = database_path.resolve().as_uri()
     last_problem = None
     for way in ("mode=ro", "immutable=1"):
-        connection = sqlite3.connect(f"{address}?{way}", uri=True, timeout=10)
+        connection = None
         try:
+            # Opening the file is inside the "try" as well as reading it: a
+            # refusal can come at either step, and either one should lead
+            # to the second way being tried.
+            connection = sqlite3.connect(f"{address}?{way}", uri=True, timeout=10)
             connection.execute("SELECT 1 FROM queries LIMIT 1")
             return connection
-        except sqlite3.OperationalError as problem:
-            connection.close()   # Tidy up before trying the other way.
+        except sqlite3.Error as problem:
+            if connection is not None:
+                connection.close()   # Tidy up before trying the other way.
             last_problem = problem
     raise last_problem
 
@@ -173,7 +189,7 @@ def read_lookups(database_path: Path, since: int) -> List[Lookup]:
         )
     try:
         connection = open_read_only(database_path)
-    except sqlite3.OperationalError as problem:
+    except sqlite3.Error as problem:
         raise SystemExit(
             f"\nCould not read {database_path} ({problem}).\n"
             "Your user probably isn't allowed to read Pi-hole's files yet. Run this once:\n"
@@ -185,6 +201,13 @@ def read_lookups(database_path: Path, since: int) -> List[Lookup]:
             "SELECT timestamp, client, domain, status FROM queries "
             "WHERE timestamp >= ? ORDER BY timestamp", (since,)
         ).fetchall()
+    except sqlite3.Error as problem:
+        # Pi-hole writes to its diary all day. Very occasionally a read
+        # lands in the middle of a write and is refused.
+        raise SystemExit(
+            f"\nPi-hole's diary could not be read just now ({problem}).\n"
+            "Pi-hole was probably writing to it at that moment. Wait a minute and run this again."
+        )
     finally:
         connection.close()
     # The site names in the diary were chosen by whichever device asked,
@@ -244,31 +267,44 @@ def is_on_watchlist(name: str, watchlist: List[str]) -> bool:
 
 
 def load_baseline_by_address() -> Dict[str, dict]:
-    """Read the inventory baseline (Chapter 10) and index it by IP address."""
-    path = common.DATA_FOLDER / "baseline.json"
-    if not path.exists():
-        return {}
-    with open(path, "r", encoding="utf-8") as handle:
-        baseline = json.load(handle)
-    by_address = {}
-    for mac, record in baseline.items():
-        record = dict(record, mac=mac)
-        by_address[record.get("ip", "")] = record
-    return by_address
+    """
+    Read the inventory baseline (Chapter 10) and index it by IP address.
+    Where two entries show the same address, the device seen there most
+    recently is used (see common.newest_at_each_address).
+    """
+    baseline = common.read_json_file(common.DATA_FOLDER / "baseline.json", if_missing={})
+    return common.newest_at_each_address(baseline)
+
+
+def check_in_times(times: List[int]) -> List[int]:
+    """
+    Turn a list of lookup times into a list of check-in times, by counting
+    lookups made within SAME_CHECK_IN_SECONDS of each other as one.
+
+        check_in_times([0, 0, 600, 601, 1200])  ->  [0, 600, 1200]
+    """
+    check_ins: List[int] = []
+    for moment in sorted(times):
+        if not check_ins or moment - check_ins[-1] > SAME_CHECK_IN_SECONDS:
+            check_ins.append(moment)
+    return check_ins
 
 
 def find_clockwork(times_by_name: Dict[str, List[int]]) -> List[str]:
     """
     Find names a device asks about at very regular intervals.
 
-    HOW IT WORKS: for each name, we measure the gaps between one lookup
-    and the next. If the gaps are all nearly the same length, the device
-    is checking in on a timer. Many honest devices do this (to set their
-    clock, or to ask their maker's service "any news?"), so clockwork is
-    a clue, not an accusation. It matters when you don't recognize the name.
+    HOW IT WORKS: for each name, we measure the gaps between one check-in
+    and the next. (Lookups made in the same few seconds count as one
+    check-in; see SAME_CHECK_IN_SECONDS for why.) If the gaps are all
+    nearly the same length, the device is checking in on a timer. Many
+    honest devices do this (to set their clock, or to ask their maker's
+    service "any news?"), so clockwork is a clue, not an accusation. It
+    matters when you don't recognize the name.
     """
     found = []
-    for name, times in times_by_name.items():
+    for name, lookup_times in times_by_name.items():
+        times = check_in_times(lookup_times)
         if len(times) < CLOCKWORK_MINIMUM_LOOKUPS:
             continue
         gaps = [later - earlier for earlier, later in zip(times, times[1:])]
@@ -287,11 +323,8 @@ def find_clockwork(times_by_name: Dict[str, List[int]]) -> List[str]:
 
 def load_known_sites() -> dict:
     """Load dns_watch's memory of which sites each device has asked about."""
-    path = common.DATA_FOLDER / KNOWN_SITES_FILE
-    if not path.exists():
-        return {"started": datetime.now().isoformat(timespec="minutes"), "devices": {}}
-    with open(path, "r", encoding="utf-8") as handle:
-        return json.load(handle)
+    fresh_start = {"started": datetime.now().isoformat(timespec="minutes"), "devices": {}}
+    return common.read_json_file(common.DATA_FOLDER / KNOWN_SITES_FILE, if_missing=fresh_start)
 
 
 def save_known_sites(known: dict) -> None:
@@ -405,7 +438,13 @@ def find_silent_devices(summaries: List[DeviceSummary], baseline_by_address: Dic
 
 def write_report(summaries: List[DeviceSummary], flags: List[Flag], silent: List[str],
                  hours: int, learning: bool, stamp: str) -> Path:
-    """Save a readable Markdown report, and a JSON copy for the other HomeWatch tools."""
+    """
+    Save a readable Markdown report, and a JSON copy for the other HomeWatch tools.
+
+    Device names and site names were chosen by devices, so in the
+    Markdown file each one goes through common.markdown_safe() (`md` below).
+    """
+    md = common.markdown_safe
     folder = common.ensure_data_folder()
     with open(folder / f"dns_watch_{stamp}.json", "w", encoding="utf-8") as handle:
         json.dump({"hours": hours, "learning": learning, "silent": silent,
@@ -420,27 +459,27 @@ def write_report(summaries: List[DeviceSummary], flags: List[Flag], silent: List
     if not flags:
         lines += ["Nothing flagged.", ""]
     for f in flags:
-        lines += [f"- **[{f.level}] {f.address} {f.label}: {f.title}.** {f.detail}"]
+        lines += [f"- **[{f.level}] {md(f.address, 64)} {md(f.label)}: {md(f.title)}.** {md(f.detail, 900)}"]
     lines += ["", "## Each device", "",
               "| Device | Lookups | Blocked | Different sites | Night | Busiest sites |",
               "| --- | --- | --- | --- | --- | --- |"]
     for s in sorted(summaries, key=lambda item: -item.lookups):
         quiet = " (quiet)" if s.is_quiet_device else ""
-        lines.append(f"| {s.address} {s.label}{quiet} | {s.lookups} | {s.blocked} | {s.site_count} "
-                     f"| {s.night_lookups} | {', '.join(s.busiest_sites)} |")
+        lines.append(f"| {md(s.address, 64)} {md(s.label)}{quiet} | {s.lookups} | {s.blocked} | {s.site_count} "
+                     f"| {s.night_lookups} | {', '.join(md(site, 253) for site in s.busiest_sites)} |")
     lines += ["", "## Clockwork check-ins", "",
               "Names a device asks about on a timer. Normal for many devices; look up any you don't recognize.", ""]
     any_clockwork = False
     for s in summaries:
         for entry in s.clockwork:
-            lines.append(f"- {s.address} {s.label}: {entry}")
+            lines.append(f"- {md(s.address, 64)} {md(s.label)}: {md(entry, 300)}")
             any_clockwork = True
     if not any_clockwork:
         lines.append("None found.")
     lines += ["", "## Devices Pi-hole did not hear from", "",
               "These are in your inventory but asked Pi-hole nothing. They may be switched off, "
               "or they may be using a different DNS server (a blind spot).", ""]
-    lines += [f"- {entry}" for entry in silent] or ["None: every inventory device asked Pi-hole."]
+    lines += [f"- {md(entry, 300)}" for entry in silent] or ["None: every inventory device asked Pi-hole."]
     path = folder / f"dns_watch_{stamp}.md"
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -485,4 +524,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

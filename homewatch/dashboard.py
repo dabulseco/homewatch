@@ -43,8 +43,8 @@ while it is being served. Stop it when you have finished reading.
 import argparse
 import html
 import http.server
-import json
 import socket
+import threading
 from datetime import datetime
 from typing import List
 
@@ -53,6 +53,13 @@ from homewatch import common, defend, watch
 
 DASHBOARD_FILE = "dashboard.html"
 DEFAULT_PORT = 8484
+
+# With --serve, the most visitors answered at the same moment. A household
+# reading its own dashboard needs one or two. The limit is there for the
+# device that is NOT a household member: without it, something hostile on
+# the network could open thousands of connections at once and make the
+# small computer serving the page run out of memory.
+MOST_VISITORS = 8
 
 # Instructions to the browser, sent with the page AND written inside it:
 #   default-src 'none'         load nothing: no scripts, pictures, fonts or frames
@@ -113,9 +120,20 @@ def level_cell(level: str) -> str:
 def read_newest_json(pattern: str, default):
     """Read the newest matching report in the data folder, or return `default`."""
     path = defend.newest_file(pattern)
-    if not path:
-        return default
-    return json.loads(path.read_text(encoding="utf-8"))
+    return common.read_json_file(path, if_missing=default) if path else default
+
+
+def address_order(address) -> tuple:
+    """
+    A sorting key that puts IP addresses in counting order.
+    Sorted as plain text, "192.168.1.10" comes before "192.168.1.2"
+    (because "1" comes before "2"); sorted as numbers it does not.
+    Anything that is not an address goes last.
+    """
+    try:
+        return (0, tuple(int(part) for part in str(address).split(".")))
+    except ValueError:
+        return (1, ())
 
 
 def build_page() -> str:
@@ -138,7 +156,7 @@ def build_page() -> str:
     todo_rows = [[level_cell(item.level), safe(item.title), safe(item.why)] for item in todo]
     device_rows = [[safe(record.get("ip")), safe(record.get("label") or record.get("hostname") or "(no name)"),
                     safe(record.get("maker")), safe(mac), safe(record.get("first_seen"))]
-                   for mac, record in sorted(baseline.items(), key=lambda pair: pair[1].get("ip", ""))]
+                   for mac, record in sorted(baseline.items(), key=lambda pair: address_order(pair[1].get("ip", "")))]
     door_rows = [[level_cell(f["level"]), safe(f"{f['address']} {f['device_name']}"),
                   safe(f"{f['port']} - {f['door_name']}"),
                   safe(" ".join(part for part in (f["advice"], f.get("note", "")) if part))] for f in doors]
@@ -226,11 +244,26 @@ class OnePageHandler(http.server.BaseHTTPRequestHandler):
         if asked_for not in getattr(self.server, "allowed_hosts", set()):
             self.send_error(403, "Open the dashboard at the address HomeWatch printed when it started.")
             return
+        # Every browser also asks, unprompted, for a small picture to show on
+        # its tab ("/favicon.ico"). There is none. Answer "nothing here"
+        # quietly, so an ordinary visit is not followed by an alarming
+        # "was refused" line (see log_request below).
+        if self.path == "/favicon.ico":
+            self.send_response(204)
+            self.end_headers()
+            return
         # Rule 3: only the dashboard itself. No other files, ever.
         if self.path not in ("/", "/index.html"):
             self.send_error(404, "HomeWatch serves only its dashboard.")
             return
-        page = build_page().encode("utf-8")
+        try:
+            page = build_page().encode("utf-8")
+        except SystemExit as problem:
+            # One of the saved files could not be read (see common.read_json_file).
+            # Say so in the window where the dashboard is running, and tell the browser.
+            print(problem)
+            self.send_error(500, "HomeWatch could not read one of its files. See the window where it is running.")
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(page)))
@@ -245,20 +278,52 @@ class OnePageHandler(http.server.BaseHTTPRequestHandler):
 
     def log_request(self, code="-", size="-"):
         """Print one short line per visit, so you can see who looked and who was turned away."""
-        outcome = "read the dashboard" if str(getattr(code, "value", code)) == "200" else "was refused"
+        answer = str(getattr(code, "value", code))
+        if answer == "204":
+            return  # The browser's own request for a tab picture: not worth a line.
+        outcome = "read the dashboard" if answer == "200" else "was refused"
         print(f"  {self.client_address[0]} {outcome}")
 
     def log_message(self, format, *args):
         """Say nothing more: the one line above is enough."""
 
 
-def make_server(my_address: str, port: int) -> http.server.ThreadingHTTPServer:
+class SmallServer(http.server.ThreadingHTTPServer):
     """
-    Build the server (without starting it). "Threading" means each visitor
-    is handled separately, so a slow or stuck visitor cannot block the next.
+    A web server that handles each visitor separately ("threading"), so a
+    slow or stuck visitor cannot block the next, but never more than
+    MOST_VISITORS at the same moment. A visitor who arrives when every
+    place is taken is hung up on at once; a real browser simply tries again.
     """
-    server = http.server.ThreadingHTTPServer((my_address, port), OnePageHandler)
-    server.daemon_threads = True   # Don't let an unfinished visit keep the program alive after Ctrl+C.
+
+    daemon_threads = True   # Don't let an unfinished visit keep the program alive after Ctrl+C.
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.places = threading.BoundedSemaphore(MOST_VISITORS)
+
+    def process_request(self, request, client_address):
+        """Called for each new connection: take a place, or hang up if there is none."""
+        if not self.places.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)   # Starts the visitor's own thread.
+        except Exception:
+            self.places.release()   # The thread never started, so give the place back.
+            raise
+
+    def process_request_thread(self, request, client_address):
+        """Runs in the visitor's own thread: serve them, then give the place back."""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.places.release()
+
+
+def make_server(my_address: str, port: int) -> SmallServer:
+    """Build the server (without starting it)."""
+    server = SmallServer((my_address, port), OnePageHandler)
     server.allowed_hosts = names_for_this_computer(my_address, server.server_address[1])
     return server
 
@@ -293,4 +358,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

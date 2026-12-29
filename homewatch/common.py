@@ -34,16 +34,23 @@ Abuse Act and state laws). HomeWatch is built for ONE job: checking
 your own home. The rules below make it hard to use it for anything
 else by accident.
 
+5. PLAIN MESSAGES FOR EVERYDAY PROBLEMS. A file you edited by hand that
+   has a typing slip in it, or a computer that is not connected to any
+   network, should produce one clear sentence, not a page of Python
+   error text. read_json_file() and run_tool() see to that.
+
 This file uses only Python's built-in standard library, so nothing
 extra needs to be installed.
 """
 
 import ipaddress   # Built-in: understands IP addresses and networks.
+import json        # Built-in: reads and writes the files HomeWatch saves.
 import os          # Built-in: file permissions.
 import socket      # Built-in: low-level network connections.
 import ssl         # Built-in: encrypted (https) connections.
 import threading   # Built-in: lets one task run while another keeps time.
 import unicodedata  # Built-in: knows what kind of character each character is.
+import urllib.parse    # Built-in: takes a web address apart.
 import urllib.request  # Built-in: fetches web addresses.
 from pathlib import Path  # Built-in: handles file and folder paths.
 
@@ -150,6 +157,38 @@ def undo_spreadsheet_safe(text: str) -> str:
     return text[1:] if text.startswith("'") and text[1:].startswith(FORMULA_STARTERS) else text
 
 
+# HomeWatch's reports are saved as Markdown (.md) files: plain text in
+# which a few characters carry instructions for programs that display it
+# ("this is a link", "this is a picture", "this is a table column").
+MARKDOWN_SPECIALS = "\\`[]<>|"
+
+
+def markdown_safe(value, limit: int = 200) -> str:
+    """
+    Make text that came from a device safe to place in a Markdown report.
+
+    Opened in a plain text editor, a report is just text. Opened in a
+    program that DISPLAYS Markdown (many note-taking and code editors
+    do), a device that named itself
+
+        ![x](http://tracker.example/pixel.png)
+
+    would have that picture fetched from the internet the moment you
+    looked at the report, and a name containing "|" would break a table
+    apart. Putting a backslash in front of the few characters that make
+    links, pictures, web-page tags, code and table columns tells every
+    such program "show this character; do not act on it".
+
+    Example:
+        markdown_safe("[click](http://x.example)")  ->  "\\[click\\](http://x.example)"
+        markdown_safe("Living-Room_TV.lan")         ->  "Living-Room_TV.lan"   (unchanged)
+
+    Hidden control characters are removed first (see clean_text).
+    """
+    text = clean_text(value, limit)
+    return "".join("\\" + character if character in MARKDOWN_SPECIALS else character for character in text)
+
+
 # ---------------------------------------------------------------------------
 # Guard 2: fetch a web address without being sent somewhere else
 # ---------------------------------------------------------------------------
@@ -191,10 +230,19 @@ def open_web_address(request, timeout: float, use_proxy: bool = False, check_cer
        straight there, never via a middleman. Only the optional phone
        alert, which is meant to leave your home, may use one.
 
+    3. WEB ADDRESSES ONLY. The address must start with http:// or
+       https://. Python's web library can also open files on this
+       computer ("file://...") and a few older kinds of address. No
+       HomeWatch tool needs those, so they are refused here, once, for
+       every tool.
+
     `request` is a web address or a urllib Request. `check_certificate=False`
     is for home devices, which use self-made certificates; use it only to
     read a page, never to send anything private.
     """
+    address = request.full_url if isinstance(request, urllib.request.Request) else str(request)
+    if urllib.parse.urlsplit(address).scheme.lower() not in ("http", "https"):
+        raise ValueError(f"HomeWatch only opens web addresses (http or https), not '{clean_text(address, 80)}'.")
     handlers = [_RefuseRedirects()]
     if not use_proxy:
         handlers.append(urllib.request.ProxyHandler({}))  # {} means "no proxy at all".
@@ -330,6 +378,10 @@ def confirm_permission(skip_question: bool = False) -> None:
 # Network helpers
 # ---------------------------------------------------------------------------
 
+class NotConnected(OSError):
+    """Raised when this computer has no network to look at (Wi-Fi off, cable out)."""
+
+
 def find_this_computers_address() -> str:
     """
     Work out this computer's private address on the home network.
@@ -338,11 +390,18 @@ def find_this_computers_address() -> str:
     *would* use to reach a public address (here 192.0.2.1, an address
     reserved for documentation). No data is actually sent; a UDP socket
     only picks a route when you call connect(), it does not transmit.
+
+    If the computer is not connected to any network, the operating
+    system has no answer to give. That raises NotConnected, which
+    run_tool() below turns into one plain sentence.
     """
     probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         probe.connect(("192.0.2.1", 9))
         return probe.getsockname()[0]
+    except OSError:
+        raise NotConnected("This computer does not seem to be connected to a network. "
+                           "Turn Wi-Fi on (or plug the cable in), join your home network, and try again.") from None
     finally:
         probe.close()
 
@@ -370,3 +429,78 @@ def print_banner(tool_name: str, purpose: str) -> None:
     print(f" HomeWatch - {tool_name}")
     print(f" {purpose}")
     print(line)
+
+
+# ---------------------------------------------------------------------------
+# Plain messages for everyday problems
+# ---------------------------------------------------------------------------
+
+def read_json_file(path: Path, if_missing=None):
+    """
+    Read one of HomeWatch's saved files (they are in a format called
+    JSON) and return what it holds. If the file is not there, return
+    `if_missing`.
+
+    WHY THIS NEEDS CARE: the book asks you to open data/baseline.json
+    and type a friendly name for each device. JSON is strict. One
+    missing comma, or one pair of "curly" quotes (which some text
+    editors put in by themselves), and the file can no longer be read.
+    Without this function, every tool would then stop with a page of
+    Python error text. With it, you are told which file, which line,
+    and what the usual causes are.
+    """
+    if not path.exists():
+        return if_missing
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError) as problem:
+        where = (f"near line {problem.lineno}, character {problem.colno}"
+                 if isinstance(problem, json.JSONDecodeError) else "somewhere in the file")
+        raise SystemExit(
+            f"\nHomeWatch could not read {path}\n"
+            f"The file has a typing slip in it, {where}.\n"
+            "If you edited it by hand, the usual causes are:\n"
+            "  - curly quotes where straight quotes (\") are needed. Some editors, such as TextEdit\n"
+            "    on a Mac, swap them in as you type. Use a plain-text editor, or turn \"smart quotes\" off;\n"
+            "  - a comma missing between two entries, or an extra one after the last entry;\n"
+            "  - a quote mark or bracket deleted by accident.\n"
+            "Correct that line and run the command again. HomeWatch changed nothing."
+        ) from None
+
+
+def newest_at_each_address(baseline: dict) -> dict:
+    """
+    Turn the baseline (filed by hardware address) into a dictionary filed
+    by IP address: {ip_address: device_details}, with each device's
+    hardware address added to its details as "mac".
+
+    WHY THIS NEEDS CARE: a router lends each device an IP address and can
+    lend the same address to a different device later. The baseline keeps
+    devices that are switched off, so two entries can show the SAME IP
+    address: an old phone that had it last month, and the TV that has it
+    today. Where that happens we keep the one seen most recently, because
+    that is the device at the address now. Without this rule the port
+    audit knocked on such an address twice and could credit the TV's open
+    door to the phone.
+    """
+    by_address = {}
+    for mac, record in sorted(baseline.items()):
+        if not isinstance(record, dict) or not record.get("ip"):
+            continue  # Not a device entry, or one with no address: nothing to file.
+        holder = by_address.get(record["ip"])
+        if holder is None or str(record.get("last_seen", "")) > str(holder.get("last_seen", "")):
+            by_address[record["ip"]] = dict(record, mac=mac)
+    return by_address
+
+
+def run_tool(main) -> None:
+    """
+    Run one tool's main() function. Every HomeWatch tool starts this way.
+
+    If the computer turns out not to be connected to a network, the tool
+    stops with one plain sentence instead of a page of Python error text.
+    """
+    try:
+        main()
+    except NotConnected as problem:
+        raise SystemExit(f"\nStopped: {problem}") from None

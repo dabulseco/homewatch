@@ -49,6 +49,7 @@ IT DOES NOT TRUST THE ANSWERS. A device can answer with anything. So:
 
 import argparse
 import concurrent.futures
+import html
 import re
 import socket
 import struct
@@ -213,6 +214,11 @@ LONGEST_NAME = 253
 # The most records HomeWatch will read from one answer. Real answers hold
 # a handful; the limit stops a device from keeping us busy.
 MOST_RECORDS = 50
+# ...and how many of the names a device gives itself are followed up with a
+# second question. A real device has one name, occasionally two. Without a
+# limit, a device that answered with fifty names would be asked fifty more
+# questions, and could hold up the scan for over a minute.
+MOST_FOLLOW_UPS = 5
 
 
 def build_dns_question(name: str, record_type: int) -> bytes:
@@ -359,7 +365,7 @@ def clues_from_broadcast(address: str) -> List[Clue]:
     """Ask the device for its broadcast name, and then for its model if it shares one."""
     clues = []
     names = [value for kind, value in ask_device(address, reverse_name_for(address), 12) if kind == 12]
-    for broadcast_name in names:
+    for broadcast_name in names[:MOST_FOLLOW_UPS]:
         clues.append(Clue("broadcast", f'the device calls itself "{broadcast_name}"', "", 2))
         clues.extend(clues_from_name(broadcast_name, "broadcast"))
 
@@ -506,9 +512,18 @@ def read_web_title(address: str, port: int, use_https: bool = False, wait_second
 
 
 def extract_title(page: str) -> str:
-    """Pull the text between <title> and </title>, cleaned and tidied up."""
+    """
+    Pull the text between <title> and </title>, cleaned and tidied up.
+
+    Web pages write some characters as codes: "AT&amp;T" for "AT&T".
+    html.unescape() turns the codes back into the characters. It runs
+    BEFORE clean_text, because a code can also stand for a hidden
+    character ("&#x202E;" is the invisible mark that makes text read
+    backwards), and those must be removed after they have been decoded,
+    not before.
+    """
     match = re.search(r"<title[^>]*>(.*?)</title>", page, flags=re.IGNORECASE | re.DOTALL)
-    return common.clean_text(match.group(1), 80) if match else ""
+    return common.clean_text(html.unescape(match.group(1)), 80) if match else ""
 
 
 def clues_from_web(address: str) -> List[Clue]:
@@ -695,7 +710,8 @@ def what_is_known(address: str, baseline: Dict[str, dict], neighbors: Dict[str, 
                 "is_this_computer": True}
 
     mac = neighbors.get(address, "")
-    last_seen_here = next((r for r in baseline.values() if r.get("ip") == address), None)
+    # If two baseline entries show this address, the one seen most recently counts.
+    last_seen_here = common.newest_at_each_address(baseline).get(address)
     notes = []
     if mac:
         record = baseline.get(mac, {})
@@ -732,15 +748,21 @@ def print_identity(identity: Identity) -> None:
 
 
 def write_report(identities: List[Identity], stamp: str) -> None:
-    """Save the results as a readable Markdown file in the data folder."""
+    """
+    Save the results as a readable Markdown file in the data folder.
+
+    Names, page titles and clues contain text that devices chose, so each
+    goes through common.markdown_safe() (`md` below) on its way into the file.
+    """
+    md = common.markdown_safe
     lines = [f"# HomeWatch identify, {stamp}", ""]
     for item in identities:
-        lines += [f"## {item.address} {item.label or item.known_name}".rstrip(), ""]
+        lines += [f"## {md(item.address, 64)} {md(item.label or item.known_name)}".rstrip(), ""]
         if item.label:
-            lines += [f"**You named it:** {item.label}", ""]
-        lines += [f"**Best guess:** {item.best_guess}", "", "**Clues:**", ""]
-        lines += [f"- {c.detail}" for c in sorted(item.clues, key=lambda c: -c.strength)] or ["- none found"]
-        lines += ["", f"**To confirm:** {item.how_to_confirm}", ""]
+            lines += [f"**You named it:** {md(item.label)}", ""]
+        lines += [f"**Best guess:** {md(item.best_guess, 600)}", "", "**Clues:**", ""]
+        lines += [f"- {md(c.detail, 600)}" for c in sorted(item.clues, key=lambda c: -c.strength)] or ["- none found"]
+        lines += ["", f"**To confirm:** {md(item.how_to_confirm, 600)}", ""]
     path = common.ensure_data_folder() / f"identify_{stamp}.md"
     path.write_text("\n".join(lines), encoding="utf-8")
     print(f"\nReport saved to {path}")
@@ -762,7 +784,7 @@ def main() -> None:
     if options.target:
         addresses = options.target
     elif baseline:
-        addresses = [record["ip"] for record in baseline.values() if record.get("ip")]
+        addresses = list(common.newest_at_each_address(baseline))
     else:
         raise SystemExit("No baseline found. Run inventory first:  python3 -m homewatch.inventory")
     addresses = [a for a in dict.fromkeys(addresses) if common.is_private_home_address(a)]   # no repeats
@@ -786,4 +808,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    common.run_tool(main)

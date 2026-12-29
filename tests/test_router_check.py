@@ -8,6 +8,8 @@ These tests never touch your real router. Where a router is needed, a
 tiny pretend one is started on this computer only (address 127.0.0.1).
 """
 
+import contextlib
+import io
 import json
 import socket
 import tempfile
@@ -29,6 +31,12 @@ class TemporaryDataFolder(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         self.addCleanup(self._folder.cleanup)
+
+        # The tools print as they work. Keep those lines out of the test
+        # output, so that a run of the self-checks shows only its own result.
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        quiet.__enter__()
+        self.addCleanup(quiet.__exit__, None, None, None)
 
 
 class FindingTheRouterTests(unittest.TestCase):
