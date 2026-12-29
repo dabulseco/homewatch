@@ -68,7 +68,7 @@ Housekeeping:
 - 49 more self-checks (117 in all), in which pretend devices misbehave. None touches a real network.
 - These changes have been tested with pretend devices only, not yet on a real home network.
 
-## 0.3.0 (2026-12-22) - router check, for expert review
+## 0.3.0 (2026-12-22) - router check
 
 - `router_check`: finds the router; checks it for the 12 risky ports; asks its UPnP service one question (a single SSDP M-SEARCH for an Internet Gateway Device, sent only to the router); lists the DNS servers this computer uses and explains each; then asks the owner about the ten router settings from Chapter 5. Never logs in, never asks for a password, changes nothing.
 - `defend` now reads the router check's to-do items, and shows a door reported by both the port audit and the router check once.
@@ -76,7 +76,7 @@ Housekeeping:
 - 18 more self-checks (68 in all). None touches a real network.
 - Not yet run against a real router.
 
-## 0.2.0 (2026-12-21) - Part III tools, for expert review
+## 0.2.0 (2026-12-21) - Part III tools
 
 - `dns_watch`: reads Pi-hole's query database (read-only) and reports, per device, lookups, blocked lookups, new sites, night-time activity, clockwork check-ins and watch-list hits; learns for seven days before reporting anything as new; lists devices the Pi never heard from.
 - `watch`: runs inventory, port audit and DNS watch without questions (after a one-time `--setup`), alerts only on changes, and can push a short alert to a phone if the owner turns that on.
@@ -87,7 +87,7 @@ Housekeeping:
 - 30 more self-checks (50 in all). None touches a real network.
 - `docs/WHAT_HOMEWATCH_SENDS.md` updated for every new network action.
 
-## 0.1.0 (2026-12-21) - first preview, for expert review
+## 0.1.0 (2026-12-21) - first preview
 
 - `inventory`: lists every device on the home network, saves a baseline, flags new devices; includes the computer running HomeWatch.
 - `identify`: gathers clues (names, broadcast names and model codes, signature ports, web page titles) and makes a best guess about each device, with a tip on how to confirm it.
