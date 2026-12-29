@@ -443,8 +443,8 @@ def read_json_file(path: Path, if_missing=None):
 
     WHY THIS NEEDS CARE: the book asks you to open data/baseline.json
     and type a friendly name for each device. JSON is strict. One
-    missing comma, or one pair of "curly" quotes (which some text
-    editors put in by themselves), and the file can no longer be read.
+    missing comma, or one pair of "curly" quotes (which word processors
+    put in by themselves), and the file can no longer be read.
     Without this function, every tool would then stop with a page of
     Python error text. With it, you are told which file, which line,
     and what the usual causes are.
@@ -460,8 +460,8 @@ def read_json_file(path: Path, if_missing=None):
             f"\nHomeWatch could not read {path}\n"
             f"The file has a typing slip in it, {where}.\n"
             "If you edited it by hand, the usual causes are:\n"
-            "  - curly quotes where straight quotes (\") are needed. Some editors, such as TextEdit\n"
-            "    on a Mac, swap them in as you type. Use a plain-text editor, or turn \"smart quotes\" off;\n"
+            "  - curly quotes where straight quotes (\") are needed. Word processors, and text editors\n"
+            "    with \"smart quotes\" switched on, swap them in as you type. Use a plain-text editor;\n"
             "  - a comma missing between two entries, or an extra one after the last entry;\n"
             "  - a quote mark or bracket deleted by accident.\n"
             "Correct that line and run the command again. HomeWatch changed nothing."
